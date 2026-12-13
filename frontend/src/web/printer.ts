@@ -33,8 +33,8 @@ export interface Settings {
   split: boolean // send in 255-row blocks (the printer counts block bytes in 16 bits)
   reliable: boolean // wait for an acknowledgement after every chunk
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: true, reliable: false }
-const KEY = 'mo.web.printer.v4' // v4: 255-row blocks (one block > 64 KB wraps in the printer)
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false, reliable: false }
+const KEY = 'mo.web.printer.v5' // v5: Phomymo's M02 sequence (one block, wait for page finished)
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -57,7 +57,20 @@ let ch: any = null
 let noResp = true
 let ackOK = false // does this printer/browser answer write-with-response quickly?
 let queue: Promise<void> = Promise.resolve()
-export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false }
+export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false, lastMessage: '' }
+
+type Done = 'complete' | 'cancelled' | 'timeout'
+let waiters: ((r: Done) => void)[] = []
+function finishWaiters(r: Done) { const w = waiters; waiters = []; w.forEach((f) => f(r)) }
+/** Wait until the printer says the page is done. Sending the next job earlier desyncs its raster parser. */
+function waitForPrintComplete(ms: number): Promise<Done> {
+  if (!notifying) return sleep(Math.min(ms, 4000)).then(() => 'timeout' as Done)
+  return new Promise((res) => {
+    const t = setTimeout(() => { waiters = waiters.filter((f) => f !== done); res('timeout') }, ms)
+    const done = (r: Done) => { clearTimeout(t); res(r) }
+    waiters.push(done)
+  })
+}
 
 export const bluetoothAvailable = () => !!(navigator as any).bluetooth
 export const isConnected = () => !!(device && device.gatt && device.gatt.connected && ch)
@@ -96,6 +109,12 @@ async function setup(dev: any, probe = true) {
         const v = b[i + 2]
         if (v in LOW) state.battery = LOW[v]; else if (v <= 100) state.battery = v
       }
+      // 1A 0F 0C = page finished, 1A 0B B8 = job rejected (see Phomymo's waitForPrintComplete)
+      for (let i = 0; i + 2 < b.length; i++) {
+        if (b[i] === 0x1a && b[i + 1] === 0x0f && b[i + 2] === 0x0c) finishWaiters('complete')
+        if (b[i] === 0x1a && b[i + 1] === 0x0b && b[i + 2] === 0xb8) finishWaiters('cancelled')
+      }
+      state.lastMessage = Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join(' ')
       emit()
     })
     notifying = true
@@ -231,7 +250,13 @@ async function printNow(img: Bitmap) {
       }
     }
     pending = 0
-    await sleep(700)
+    state.progress = 1; emit()
+    // Like Phomymo: short pause, tiny ESC J feed, then wait for "page finished"
+    await sleep(300)
+    await sendSafe([0x1b, 0x4a, 8])
+    const r = await waitForPrintComplete(30000)
+    if (r === 'cancelled') throw new Error('The printer rejected the print. Turn it off and on, then try again.')
+    await sleep(300)
   } finally { state.busy = false; state.progress = 0; emit() }
 }
 

@@ -65,12 +65,12 @@ function build() {
           ${SLIDERS.map(([k, label, min, max, step]) => `<label for="mwp-${k}">${label}</label><input type="range" id="mwp-${k}" data-k="${k}" min="${min}" max="${max}" step="${step}"><output data-o="${k}"></output>`).join('')}
         </div>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="reliable"> Wait for printer after every packet (experimental)</label>
-        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="split"> Send in blocks of 255 rows (needed for long prints)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="split"> Send in blocks of 255 rows (experimental)</label>
         <div class="mwp-row" style="margin-top:.5rem">
           <button type="button" class="action-btn mwp-test">Test print</button>
           <button type="button" class="action-btn mwp-reset">Reset</button>
         </div>
-        <div style="font-size:.75em;opacity:.6;margin-top:.5rem">Version ${__WEB_BUILD__}</div>
+        <div style="font-size:.75em;opacity:.6;margin-top:.5rem">Version ${__WEB_BUILD__} · <span class="mwp-last"></span></div>
       </details>
     </div>`
   root.querySelector('.mwp-connect')!.addEventListener('click', async () => {
@@ -112,6 +112,7 @@ function render() {
   const bar = root.querySelector<HTMLElement>('.mwp-bar')!
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`
+  root.querySelector('.mwp-last')!.textContent = state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet'
   const err = root.querySelector<HTMLElement>('.mwp-err')!
   const low = on && state.battery != null && state.battery <= 20
     ? `Printer battery low (${state.battery}%). Charge it: on a low battery prints stop partway and the printer switches off.` : ''
