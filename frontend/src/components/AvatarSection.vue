@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { printAvatar } from '../api'
+import { avatarImageUrl, printAvatar } from '../api'
 
 /** Avatar info panel: dithered avatar image with Print/Back. */
 const props = defineProps<{
@@ -34,7 +34,7 @@ async function doPrint() {
       <button type="button" class="action-btn" @click="$emit('back')">Back</button>
     </div>
     <div class="image-frame">
-      <img :src="`/api/avatar-image?name=${encodeURIComponent(name)}`" :alt="alt" class="card-image" />
+      <img :src="avatarImageUrl(name)" :alt="alt" class="card-image" />
     </div>
   </div>
 </template>

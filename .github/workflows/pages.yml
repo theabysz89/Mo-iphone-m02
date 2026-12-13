@@ -1,0 +1,64 @@
+# Builds the browser version of Mo (frontend, `npm run build:web`) and
+# publishes it on GitHub Pages. Also refreshes the MTGTOP8 deck lists weekly,
+# since the browser can't scrape mtgtop8.com itself.
+name: Deploy web version to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1' # Mondays, refresh top-8 deck lists
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build web version
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:web
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch top-8 deck lists
+        continue-on-error: true # the app still works without them
+        run: |
+          pip install requests beautifulsoup4
+          python scripts/build/fetch_top8_decklists.py
+          mkdir -p frontend/dist-web/top8
+          cp -r deck_lists/. frontend/dist-web/top8/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist-web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

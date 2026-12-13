@@ -58,3 +58,7 @@ app/static/css/style.css.map
 
 # Importer runtime state (jobs, staging, cached set JSON, library state)
 /data/
+
+# Browser (GitHub Pages) build
+frontend/dist-web/
+frontend/web-public/

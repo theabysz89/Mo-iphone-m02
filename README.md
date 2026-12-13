@@ -1,5 +1,9 @@
 # Mo
 
+> **This fork:** adds a browser version that runs on GitHub Pages and prints from an
+> iPhone (via the Bluefy browser) to a Phomemo M02 Pro over Bluetooth, no Pi needed.
+> See [docs/web.md](docs/web.md).
+
 **Mo v2** — this is the v2 release, with a Vue web interface, on-device card
 and token imports, and browser-based Wi-Fi setup.
 

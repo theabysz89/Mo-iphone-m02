@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:web": "rm -rf web-public && mkdir -p web-public/static && cp -r ../app/static/fonts ../app/static/icons web-public/static/ && vue-tsc -b && vite build --mode web"
   },
   "dependencies": {
     "vue": "^3.5.46"

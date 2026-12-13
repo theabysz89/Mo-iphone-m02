@@ -1,0 +1,211 @@
+/**
+ * Phomemo M02 Pro over Web Bluetooth (Bluefy on iPhone, Chrome/Edge elsewhere).
+ *
+ * The printer is 300 dpi and takes a plain ESC/POS-style raster (GS v 0)
+ * with 78 bytes (624 dots) per row, of which 576 dots actually print.
+ * Protocol notes: github.com/onomuta/m02pro-tools, github.com/vivier/phomemo-tools
+ */
+
+export const PRINT_W = 576
+const ROW_BYTES = 78
+const MM = 300 / 25.4
+const HEAT = [40, 60, 80, 100, 120, 140, 160, 200]
+const BLE = { services: [0xff00, 0xffe0, 0xae30], write: 0xff02, notify: 0xff03 }
+
+export interface Settings {
+  density: number // 1..8
+  bright: number // extra brightening in percent, like Mo's --brightness
+  feed: number // blank paper after a print, mm
+  offset: number // left margin in dots
+  interval: number // ms between BLE chunks
+  split: boolean // send in 255-row blocks
+}
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false }
+const KEY = 'mo.web.printer'
+export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
+export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
+export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
+
+export interface Bitmap { bits: Uint8Array; W: number; H: number } // bits: 1 = black
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+type Listener = () => void
+const listeners = new Set<Listener>()
+export function onPrinterChange(fn: Listener) { listeners.add(fn); return () => listeners.delete(fn) }
+const emit = () => listeners.forEach((f) => f())
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+let device: any = null
+let ch: any = null
+let noResp = true
+let queue: Promise<void> = Promise.resolve()
+export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false }
+
+export const bluetoothAvailable = () => !!(navigator as any).bluetooth
+export const isConnected = () => !!(device && device.gatt && device.gatt.connected && ch)
+export const printerName = () => (device && device.name) || 'M02 Pro'
+
+export async function connect(): Promise<boolean> {
+  const bt = (navigator as any).bluetooth
+  if (!bt) throw new Error('This browser has no Bluetooth. On iPhone, open this page in the Bluefy app.')
+  state.connecting = true; emit()
+  try {
+    let dev: any
+    try {
+      dev = await bt.requestDevice({
+        filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [0xff00] }],
+        optionalServices: BLE.services,
+      })
+    } catch (e: any) {
+      if (e && e.name === 'NotFoundError') return false // picker cancelled
+      throw e
+    }
+    dev.addEventListener('gattserverdisconnected', () => { ch = null; emit() })
+    const server = await dev.gatt.connect()
+    await sleep(150)
+    let service: any = null
+    for (const u of BLE.services) { try { service = await server.getPrimaryService(u); break } catch { /* next */ } }
+    if (!service) throw new Error('Printer service not found. Turn the printer off and on, then try again.')
+    let c: any
+    try { c = await service.getCharacteristic(BLE.write) } catch {
+      c = (await service.getCharacteristics()).find((x: any) => x.properties.writeWithoutResponse || x.properties.write)
+    }
+    if (!c) throw new Error('The printer has no writable channel.')
+    noResp = !!c.properties.writeWithoutResponse
+    try {
+      const n = await service.getCharacteristic(BLE.notify)
+      await n.startNotifications()
+      n.addEventListener('characteristicvaluechanged', (ev: any) => {
+        const b = new Uint8Array(ev.target.value.buffer)
+        for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04 && b[i + 2] <= 100) state.battery = b[i + 2]
+        emit()
+      })
+    } catch { /* battery is optional */ }
+    device = dev; ch = c
+    return true
+  } finally { state.connecting = false; emit() }
+}
+
+export function disconnect() { try { device?.gatt?.disconnect() } catch { /* ignore */ } ch = null; emit() }
+
+async function send(bytes: Uint8Array | number[]) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  if (noResp && ch.writeValueWithoutResponse) {
+    try { return await ch.writeValueWithoutResponse(buf) } catch { noResp = false }
+  }
+  return ch.writeValue(buf)
+}
+
+export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uint8Array {
+  const out = new Uint8Array(ROW_BYTES * totalRows)
+  const x0 = Math.max(0, Math.min(offset | 0, ROW_BYTES * 8 - img.W))
+  for (let y = 0; y < img.H; y++) {
+    const row = y * ROW_BYTES, src = y * img.W
+    for (let x = 0; x < img.W; x++) if (img.bits[src + x]) { const X = x + x0; out[row + (X >> 3)] |= 0x80 >> (X & 7) }
+  }
+  return out
+}
+
+async function printNow(img: Bitmap) {
+  if (!isConnected()) throw new Error('Printer not connected. Tap “Connect printer” at the top first.')
+  const S = settings
+  const HT = img.H + Math.round(S.feed * MM)
+  const bytes = buildRaster(img, HT, S.offset)
+  const hdr = (rows: number) => new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
+  const sendData = async (data: Uint8Array, done: number) => {
+    for (let i = 0; i < data.length; i += 128) {
+      await send(data.subarray(i, Math.min(i + 128, data.length)))
+      if (S.interval) await sleep(S.interval)
+      state.progress = (done + i) / bytes.length; emit()
+    }
+  }
+  state.busy = true; state.progress = 0; emit()
+  try {
+    await send([0x10, 0xff, 0xfe, 0x01]); await sleep(50) // wake
+    await send([0x1b, 0x40]); await sleep(100) // ESC @
+    await send([0x1b, 0x37, 7, HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
+    if (S.split) {
+      for (let y = 0; y < HT; y += 255) {
+        const rows = Math.min(255, HT - y)
+        await send(hdr(rows))
+        await sendData(bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES), y * ROW_BYTES)
+      }
+    } else {
+      await send(hdr(HT))
+      await sendData(bytes, 0)
+    }
+    await sleep(700)
+  } finally { state.busy = false; state.progress = 0; emit() }
+}
+
+/** Queue a bitmap for printing; jobs run one after another (decklists). */
+export function printBitmap(img: Bitmap): Promise<void> {
+  const job = queue.then(() => printNow(img))
+  queue = job.catch(() => undefined)
+  return job
+}
+
+/* ---------- image processing (same recipe as scripts/build/dither_for_printer.py) ---------- */
+
+function greyOf(src: CanvasImageSource & { width: number; height: number }, W: number) {
+  const H = Math.round((src.height * W) / src.width)
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H)
+  g.imageSmoothingQuality = 'high'
+  g.drawImage(src, 0, 0, W, H)
+  const d = g.getImageData(0, 0, W, H).data
+  const grey = new Float32Array(W * H)
+  let sum = 0
+  for (let i = 0; i < W * H; i++) { const v = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; grey[i] = v; sum += v }
+  return { grey, W, H, mean: sum / (W * H) }
+}
+
+export function ditherImage(src: CanvasImageSource & { width: number; height: number }): Bitmap {
+  const { grey, W, H, mean } = greyOf(src, PRINT_W)
+  let f = mean < 100 && mean >= 1 ? 140 / mean : 1 // auto-brighten dark art
+  f += settings.bright / 100
+  if (f > 1) for (let i = 0; i < grey.length; i++) grey[i] = Math.min(255, grey[i] * f)
+  const bits = new Uint8Array(W * H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { // Floyd–Steinberg
+    const i = y * W + x, old = grey[i], nw = old < 128 ? 0 : 255, err = old - nw
+    bits[i] = nw === 0 ? 1 : 0
+    if (x + 1 < W) grey[i + 1] += (err * 7) / 16
+    if (y + 1 < H) {
+      if (x > 0) grey[i + W - 1] += (err * 3) / 16
+      grey[i + W] += (err * 5) / 16
+      if (x + 1 < W) grey[i + W + 1] += err / 16
+    }
+  }
+  return { bits, W, H }
+}
+
+export function stack(parts: Bitmap[], gap = 24): Bitmap {
+  const W = parts[0].W
+  const H = parts.reduce((a, p) => a + p.H, 0) + gap * (parts.length - 1)
+  const bits = new Uint8Array(W * H); let y = 0
+  for (const p of parts) { bits.set(p.bits, y * W); y += p.H + gap }
+  return { bits, W, H }
+}
+
+export function bitmapToBlobUrl(img: Bitmap): Promise<string> {
+  const c = document.createElement('canvas'); c.width = img.W; c.height = img.H
+  const g = c.getContext('2d')!, id = g.createImageData(img.W, img.H)
+  for (let i = 0; i < img.bits.length; i++) { const v = img.bits[i] ? 0 : 255; id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255 }
+  g.putImageData(id, 0, 0)
+  return new Promise((res) => c.toBlob((b) => res(URL.createObjectURL(b!)), 'image/png'))
+}
+
+export function testPattern(): Bitmap {
+  const W = PRINT_W, H = 300, bits = new Uint8Array(W * H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let on: boolean
+    if (x < 4 || x >= W - 4 || y < 4 || y >= H - 4) on = true
+    else if (y < 100) on = ((x >> 4) + (y >> 4)) % 2 === 0
+    else if (y < 200) on = Math.random() < x / W
+    else on = x % 48 < 2
+    bits[y * W + x] = on ? 1 : 0
+  }
+  return { bits, W, H }
+}

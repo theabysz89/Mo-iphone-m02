@@ -213,6 +213,10 @@ export async function randomCardAnyCmc(cardType: string, previewOnly: boolean): 
   return data
 }
 
+export function avatarImageUrl(name: string): string {
+  return `/api/avatar-image?name=${encodeURIComponent(name)}`
+}
+
 export async function printAvatar(name: string): Promise<void> {
   const res = await fetch(`/api/print/avatar?name=${encodeURIComponent(name)}`, { method: 'POST' })
   const data = (await res.json()) as { success?: boolean; error?: string }
