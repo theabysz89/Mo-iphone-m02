@@ -279,15 +279,28 @@ export function bitmapToBlobUrl(img: Bitmap): Promise<string> {
   return new Promise((res) => c.toBlob((b) => res(URL.createObjectURL(b!)), 'image/png'))
 }
 
+/**
+ * Diagnostic print: a frame at the 576-dot edges, a vertical line every 96 dots
+ * and a numbered rule every 50 rows. Straight lines = width is right;
+ * lines that jump sideways partway = bytes were lost in transfer.
+ */
 export function testPattern(): Bitmap {
-  const W = PRINT_W, H = 300, bits = new Uint8Array(W * H)
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let on: boolean
-    if (x < 4 || x >= W - 4 || y < 4 || y >= H - 4) on = true
-    else if (y < 100) on = ((x >> 4) + (y >> 4)) % 2 === 0
-    else if (y < 200) on = Math.random() < x / W
-    else on = x % 48 < 2
-    bits[y * W + x] = on ? 1 : 0
+  const W = PRINT_W, H = 600
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H)
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, W, 4); g.fillRect(0, H - 4, W, 4); g.fillRect(0, 0, 4, H); g.fillRect(W - 4, 0, 4, H)
+  for (let x = 96; x < W; x += 96) g.fillRect(x - 1, 0, 2, H)
+  g.font = 'bold 28px sans-serif'; g.textBaseline = 'top'
+  for (let y = 50; y < H; y += 50) {
+    g.fillRect(0, y, 40, 2)
+    g.fillStyle = '#fff'; g.fillRect(10, y + 6, 70, 30); g.fillStyle = '#000'
+    g.fillText(String(y), 12, y + 8)
   }
+  g.fillRect(W / 2 - 40, 0, 80, 20) // marks the top
+  const d = g.getImageData(0, 0, W, H).data
+  const bits = new Uint8Array(W * H)
+  for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 128 ? 1 : 0
   return { bits, W, H }
 }
