@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M02 Pro Bluetooth-Test</title>
+<style>
+  body { font: 16px -apple-system, Helvetica, sans-serif; margin: 12px; background: #f4f4f0; }
+  button { font: inherit; padding: 12px; margin: 4px 0; width: 100%; border: 2px solid #111; border-radius: 8px; background: #fff; }
+  button.p { background: #111; color: #fff; }
+  #log { white-space: pre-wrap; font: 12px ui-monospace, Menlo, monospace; background: #fff; border: 1px solid #999; padding: 8px; min-height: 8em; }
+  .hint { color: #555; font-size: 14px; }
+</style>
+</head>
+<body>
+<h2>M02 Pro Bluetooth-Test</h2>
+<p class="hint">Druckt dasselbe Testbild (schräge Streifen + Zeilennummern, ca. 9 cm lang) auf vier Arten. Nach jedem Test den Drucker aus- und einschalten und hier neu verbinden.</p>
+<button class="p" id="conn">1. Drucker verbinden</button>
+<button data-mode="A">Test A: wie m02pro-tools (128 Byte alle 20 ms)</button>
+<button data-mode="B">Test B: mit Bestätigung, normale Geschwindigkeit</button>
+<button data-mode="C">Test C: mit Bestätigung, Drucker langsam</button>
+<button data-mode="D">Test D: ohne Bestätigung, sehr gemächlich (128 Byte alle 60 ms)</button>
+<div id="log"></div>
+<script>
+'use strict';
+const uuid = n => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+const SERVICES = [0xff00, 0xffe0, 0xae30].map(uuid);
+const ROW = 78, W = 576, H = 1000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const logEl = document.getElementById('log');
+const t0 = Date.now();
+function log(s) { logEl.textContent += `[${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}\n`; }
+let dev, ch, notif = [];
+
+document.getElementById('conn').onclick = async () => {
+  try {
+    if (!navigator.bluetooth) return log('Kein Bluetooth: bitte in Bluefy öffnen.');
+    dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+    dev.addEventListener('gattserverdisconnected', () => log('!! Verbindung getrennt'));
+    const srv = await dev.gatt.connect();
+    let svc;
+    for (const u of SERVICES) { try { svc = await srv.getPrimaryService(u); break; } catch (e) {} }
+    if (!svc) return log('Druckdienst nicht gefunden');
+    ch = await svc.getCharacteristic(uuid(0xff02));
+    log(`Verbunden: ${dev.name}. Schreiben: withResponse=${ch.properties.write}, withoutResponse=${ch.properties.writeWithoutResponse}`);
+    try {
+      const n = await svc.getCharacteristic(uuid(0xff03));
+      await n.startNotifications();
+      n.addEventListener('characteristicvaluechanged', ev => {
+        const h = Array.from(new Uint8Array(ev.target.value.buffer)).map(x => x.toString(16).padStart(2, '0')).join(' ');
+        notif.push(h); log('Drucker meldet: ' + h);
+      });
+      log('Meldungen vom Drucker: an');
+    } catch (e) { log('Meldungen vom Drucker: nicht verfügbar'); }
+  } catch (e) { log('Fehler beim Verbinden: ' + (e && e.message || e)); }
+};
+
+function image() {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000';
+  for (let k = -H; k < W; k += 48) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 24, 0); g.lineTo(k + 24 + H, H); g.lineTo(k + H, H); g.fill(); }
+  g.fillRect(0, 0, W, 6); g.fillRect(0, H - 6, W, 6); g.fillRect(0, 0, 6, H); g.fillRect(W - 6, 0, 6, H);
+  g.font = 'bold 40px sans-serif'; g.textBaseline = 'top';
+  for (let y = 0; y < H; y += 100) { g.fillStyle = '#fff'; g.fillRect(200, y + 20, 170, 56); g.fillStyle = '#000'; g.fillText('Z ' + y, 210, y + 28); }
+  const d = g.getImageData(0, 0, W, H).data;
+  const feed = 160, out = new Uint8Array(ROW * (H + feed));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4] < 128) out[y * ROW + (x >> 3)] |= 0x80 >> (x & 7);
+  return { data: out, rows: H + feed };
+}
+
+async function write(buf, ack) {
+  if (ack) return ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf);
+  return ch.writeValueWithoutResponse(buf);
+}
+
+async function run(mode) {
+  if (!ch) return log('Erst verbinden.');
+  const cfg = { A: { ack: false, chunk: 128, gap: 20, n1: 7 }, B: { ack: true, chunk: 128, gap: 0, n1: 7 },
+                C: { ack: true, chunk: 128, gap: 0, n1: 1 }, D: { ack: false, chunk: 128, gap: 60, n1: 1 } }[mode];
+  const { data, rows } = image();
+  notif = [];
+  log(`--- Test ${mode} startet (${data.length} Byte) ---`);
+  const start = Date.now(); let maxLat = 0, slow = 0;
+  try {
+    await write(new Uint8Array([0x10, 0xff, 0xfe, 0x01]), cfg.ack); await sleep(50);
+    await write(new Uint8Array([0x1b, 0x40]), cfg.ack); await sleep(100);
+    await write(new Uint8Array([0x1b, 0x37, cfg.n1, 120, 2]), cfg.ack); await sleep(30);
+    await write(new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW, 0, rows & 255, rows >> 8]), cfg.ack);
+    for (let i = 0; i < data.length; i += cfg.chunk) {
+      const a = Date.now();
+      await Promise.race([write(data.subarray(i, i + cfg.chunk), cfg.ack), sleep(60000).then(() => { throw new Error('60 s keine Antwort'); })]);
+      const lat = Date.now() - a; if (lat > maxLat) maxLat = lat; if (lat > 1000) slow++;
+      if (cfg.gap) await sleep(cfg.gap);
+      if ((i / cfg.chunk) % 100 === 0) log(`${Math.round(i / 1024)} KB gesendet, ${(i / Math.max(1, Date.now() - start)).toFixed(1)} KB/s, längste Wartezeit ${maxLat} ms`);
+    }
+    await sleep(300); await write(new Uint8Array([0x1b, 0x4a, 8]), cfg.ack);
+    log(`Fertig gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s, ${(data.length / (Date.now() - start)).toFixed(1)} KB/s, längste Wartezeit ${maxLat} ms, ${slow}× über 1 s`);
+  } catch (e) { log('Fehler: ' + (e && e.message || e)); }
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => run(b.dataset.mode));
+</script>
+</body>
+</html>
