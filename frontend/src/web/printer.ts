@@ -32,9 +32,11 @@ export interface Settings {
   interval: number // ms between BLE chunks
   split: boolean // send in 255-row blocks (the printer counts block bytes in 16 bits)
   reliable: boolean // wait for an acknowledgement after every chunk
+  chunk: number // bytes per BLE packet
+  speed: number // 1..7: heating dots per strobe (ESC 7 n1); lower = slower print, less current
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false, reliable: false }
-const KEY = 'mo.web.printer.v5' // v5: Phomymo's M02 sequence (one block, wait for page finished)
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 0, split: false, reliable: false, chunk: 180, speed: 3 }
+const KEY = 'mo.web.printer.v6' // v6: faster sending + slower printer (printer outran the data on iPhone)
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -57,7 +59,7 @@ let ch: any = null
 let noResp = true
 let ackOK = false // does this printer/browser answer write-with-response quickly?
 let queue: Promise<void> = Promise.resolve()
-export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false, lastMessage: '' }
+export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false, lastMessage: '', rate: 0 }
 
 type Done = 'complete' | 'cancelled' | 'timeout'
 let waiters: ((r: Done) => void)[] = []
@@ -222,7 +224,7 @@ async function printNow(img: Bitmap) {
   const HT = img.H + Math.round(S.feed * MM)
   const bytes = buildRaster(img, HT, S.offset)
   const hdr = (rows: number) => new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
-  const CHUNK = 128
+  const CHUNK = Math.max(20, Math.min(512, S.chunk | 0 || 128))
   state.busy = true; state.progress = 0; emit()
   try {
     if (pending > 0) { // finish the broken-off block with white rows
@@ -233,7 +235,8 @@ async function printNow(img: Bitmap) {
     }
     await sendSafe([0x10, 0xff, 0xfe, 0x01]); await sleep(50) // wake
     await sendSafe([0x1b, 0x40]); await sleep(100) // ESC @
-    await sendSafe([0x1b, 0x37, 7, HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
+    await sendSafe([0x1b, 0x37, Math.min(7, Math.max(1, S.speed | 0 || 7)), HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
+    const t0 = Date.now()
     const block = S.split ? 255 : HT
     for (let y = 0; y < HT; y += block) {
       const rows = Math.min(block, HT - y)
@@ -244,9 +247,11 @@ async function printNow(img: Bitmap) {
         const part = data.subarray(i, Math.min(i + CHUNK, data.length))
         await sendSafe(part)
         pending -= part.length
-        const gap = useAck() ? S.interval : Math.max(S.interval, 20)
+        const gap = S.interval
         if (gap) await sleep(gap)
-        state.progress = (y * ROW_BYTES + i) / bytes.length; emit()
+        state.progress = (y * ROW_BYTES + i) / bytes.length
+        state.rate = Math.round((y * ROW_BYTES + i) / Math.max(1, Date.now() - t0)) // KB/s (bytes per ms)
+        emit()
       }
     }
     pending = 0

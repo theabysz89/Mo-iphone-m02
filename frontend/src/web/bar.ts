@@ -32,6 +32,8 @@ const SLIDERS: [keyof Settings, string, number, number, number][] = [
   ['feed', 'Paper after print (mm)', 0, 40, 2],
   ['offset', 'Left margin (dots)', 0, 48, 2],
   ['interval', 'Send delay (ms)', 0, 60, 5],
+  ['chunk', 'Packet size (bytes)', 60, 240, 20],
+  ['speed', 'Print speed', 1, 7, 1],
 ]
 
 let errorText = ''
@@ -112,7 +114,7 @@ function render() {
   const bar = root.querySelector<HTMLElement>('.mwp-bar')!
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`
-  root.querySelector('.mwp-last')!.textContent = state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet'
+  root.querySelector('.mwp-last')!.textContent = (state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet') + (state.rate ? ` · ${state.rate} KB/s` : '')
   const err = root.querySelector<HTMLElement>('.mwp-err')!
   const low = on && state.battery != null && state.battery <= 20
     ? `Printer battery low (${state.battery}%). Charge it: on a low battery prints stop partway and the printer switches off.` : ''
