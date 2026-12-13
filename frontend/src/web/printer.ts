@@ -33,8 +33,8 @@ export interface Settings {
   split: boolean // send in 255-row blocks
   reliable: boolean // wait for an acknowledgement after every chunk
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 0, split: true, reliable: true }
-const KEY = 'mo.web.printer.v2' // v2: reliable defaults for iPhone
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false, reliable: false }
+const KEY = 'mo.web.printer.v3' // v3: same pacing as m02pro-tools (128 B / 20 ms, one block)
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -148,7 +148,7 @@ async function send(bytes: Uint8Array | number[]) {
   if (!ch) throw new Error('LOST')
   if (useAck()) {
     try {
-      return await withTimeout(ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf), 4000)
+      return await withTimeout(ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf), 10000)
     } catch (e) {
       if ((e as Error).message === 'TIMEOUT') { ackOK = false; throw new Error('STALLED') }
       throw e
