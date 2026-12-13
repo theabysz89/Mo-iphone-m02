@@ -31,9 +31,10 @@ export interface Settings {
   offset: number // left margin in dots
   interval: number // ms between BLE chunks
   split: boolean // send in 255-row blocks
+  reliable: boolean // wait for an acknowledgement after every chunk
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false }
-const KEY = 'mo.web.printer'
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 0, split: true, reliable: true }
+const KEY = 'mo.web.printer.v2' // v2: reliable defaults for iPhone
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -58,6 +59,42 @@ export const bluetoothAvailable = () => !!(navigator as any).bluetooth
 export const isConnected = () => !!(device && device.gatt && device.gatt.connected && ch)
 export const printerName = () => (device && device.name) || 'M02 Pro'
 
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+/** Find the print channel on a connected device. */
+async function setup(dev: any) {
+  const server = await dev.gatt.connect()
+  await sleep(150)
+  let service: any = null
+  for (const u of BLE.services) { try { service = await server.getPrimaryService(u); break } catch { /* next */ } }
+  if (!service) throw new Error('Printer service not found. Turn the printer off and on, then try again.')
+  let c: any
+  try { c = await service.getCharacteristic(BLE.write) } catch {
+    c = (await service.getCharacteristics()).find((x: any) => x.properties.writeWithoutResponse || x.properties.write)
+  }
+  if (!c) throw new Error('The printer has no writable channel.')
+  noResp = !!c.properties.writeWithoutResponse
+  try {
+    const n = await service.getCharacteristic(BLE.notify)
+    await n.startNotifications()
+    n.addEventListener('characteristicvaluechanged', (ev: any) => {
+      const b = new Uint8Array(ev.target.value.buffer)
+      for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04 && b[i + 2] <= 100) state.battery = b[i + 2]
+      emit()
+    })
+  } catch { /* battery is optional */ }
+  ch = c
+}
+
+let manualDisconnect = false
+async function reconnect(): Promise<boolean> {
+  if (!device || manualDisconnect) return false
+  for (let i = 0; i < 3; i++) {
+    try { await sleep(400 + i * 600); await setup(device); emit(); return true } catch { /* retry */ }
+  }
+  return false
+}
+
 export async function connect(showAll = false): Promise<boolean> {
   const bt = (navigator as any).bluetooth
   if (!bt) throw new Error('This browser has no Bluetooth. On iPhone, open this page in the Bluefy app.')
@@ -65,7 +102,8 @@ export async function connect(showAll = false): Promise<boolean> {
   try {
     let dev: any
     try {
-      if (showAll) dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
+      // Bluefy on iPhone shows an empty list with name/service filters, so list everything there.
+      if (showAll || isIOS) dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
       else try {
         dev = await bt.requestDevice({
           filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [BLE.services[0]] }],
@@ -81,41 +119,27 @@ export async function connect(showAll = false): Promise<boolean> {
       console.error('Bluetooth requestDevice failed:', e)
       throw new Error(bluetoothErrorText(e))
     }
-    dev.addEventListener('gattserverdisconnected', () => { ch = null; emit() })
-    let server: any
-    try { server = await dev.gatt.connect() } catch (e) { throw new Error(bluetoothErrorText(e)) }
-    await sleep(150)
-    let service: any = null
-    for (const u of BLE.services) { try { service = await server.getPrimaryService(u); break } catch { /* next */ } }
-    if (!service) throw new Error('Printer service not found. Turn the printer off and on, then try again.')
-    let c: any
-    try { c = await service.getCharacteristic(BLE.write) } catch {
-      c = (await service.getCharacteristics()).find((x: any) => x.properties.writeWithoutResponse || x.properties.write)
+    if (dev !== device) {
+      dev.addEventListener('gattserverdisconnected', () => { ch = null; emit(); if (!state.busy) reconnect() })
     }
-    if (!c) throw new Error('The printer has no writable channel.')
-    noResp = !!c.properties.writeWithoutResponse
-    try {
-      const n = await service.getCharacteristic(BLE.notify)
-      await n.startNotifications()
-      n.addEventListener('characteristicvaluechanged', (ev: any) => {
-        const b = new Uint8Array(ev.target.value.buffer)
-        for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04 && b[i + 2] <= 100) state.battery = b[i + 2]
-        emit()
-      })
-    } catch { /* battery is optional */ }
-    device = dev; ch = c
+    device = dev; manualDisconnect = false
+    try { await setup(dev) } catch (e) { throw new Error(e instanceof Error && /service|channel/.test(e.message) ? e.message : bluetoothErrorText(e)) }
     return true
   } finally { state.connecting = false; emit() }
 }
 
-export function disconnect() { try { device?.gatt?.disconnect() } catch { /* ignore */ } ch = null; emit() }
+export function disconnect() { manualDisconnect = true; try { device?.gatt?.disconnect() } catch { /* ignore */ } ch = null; emit() }
 
 async function send(bytes: Uint8Array | number[]) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  if (noResp && ch.writeValueWithoutResponse) {
-    try { return await ch.writeValueWithoutResponse(buf) } catch { noResp = false }
+  if (!ch) throw new Error('LOST')
+  // Reliable mode: wait for the printer to acknowledge every chunk. Slower, but iOS
+  // drops the connection when unacknowledged writes pile up faster than the printer prints.
+  const canAck = ch.properties.write
+  if ((settings.reliable && canAck) || !noResp || !ch.writeValueWithoutResponse) {
+    return ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf)
   }
-  return ch.writeValue(buf)
+  try { return await ch.writeValueWithoutResponse(buf) } catch (e) { if (canAck) { noResp = false; return ch.writeValue(buf) } throw e }
 }
 
 export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uint8Array {
@@ -128,34 +152,54 @@ export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uin
   return out
 }
 
+// Raster bytes the printer still expects from an interrupted job. If a print
+// breaks off, the printer keeps waiting for the rest of that block and would
+// swallow the next job as picture data (shifted, repeating bands), so the
+// next job first pads it out with blank bytes.
+let pending = 0
+
+/** Send one chunk; on a dropped connection, reconnect and carry on. */
+async function sendSafe(chunk: Uint8Array | number[]) {
+  try { return await send(chunk) } catch (e) {
+    if (isConnected() && (e as Error).message !== 'LOST') throw e
+    if (await reconnect()) return send(chunk)
+    throw new Error('The printer connection dropped. Tap “Connect printer” and print again.')
+  }
+}
+
 async function printNow(img: Bitmap) {
-  if (!isConnected()) throw new Error('Printer not connected. Tap “Connect printer” at the top first.')
+  if (!isConnected() && !(await reconnect())) throw new Error('Printer not connected. Tap “Connect printer” at the top first.')
   const S = settings
   const HT = img.H + Math.round(S.feed * MM)
   const bytes = buildRaster(img, HT, S.offset)
   const hdr = (rows: number) => new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
-  const sendData = async (data: Uint8Array, done: number) => {
-    for (let i = 0; i < data.length; i += 128) {
-      await send(data.subarray(i, Math.min(i + 128, data.length)))
-      if (S.interval) await sleep(S.interval)
-      state.progress = (done + i) / bytes.length; emit()
-    }
-  }
+  const CHUNK = 128
   state.busy = true; state.progress = 0; emit()
   try {
-    await send([0x10, 0xff, 0xfe, 0x01]); await sleep(50) // wake
-    await send([0x1b, 0x40]); await sleep(100) // ESC @
-    await send([0x1b, 0x37, 7, HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
-    if (S.split) {
-      for (let y = 0; y < HT; y += 255) {
-        const rows = Math.min(255, HT - y)
-        await send(hdr(rows))
-        await sendData(bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES), y * ROW_BYTES)
-      }
-    } else {
-      await send(hdr(HT))
-      await sendData(bytes, 0)
+    if (pending > 0) { // finish the broken-off block with white rows
+      const pad = new Uint8Array(pending)
+      for (let i = 0; i < pad.length; i += CHUNK) { await sendSafe(pad.subarray(i, i + CHUNK)); pending = Math.max(0, pending - CHUNK) }
+      pending = 0
+      await sleep(300)
     }
+    await sendSafe([0x10, 0xff, 0xfe, 0x01]); await sleep(50) // wake
+    await sendSafe([0x1b, 0x40]); await sleep(100) // ESC @
+    await sendSafe([0x1b, 0x37, 7, HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
+    const block = S.split ? 255 : HT
+    for (let y = 0; y < HT; y += block) {
+      const rows = Math.min(block, HT - y)
+      const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
+      await sendSafe(hdr(rows))
+      pending = data.length
+      for (let i = 0; i < data.length; i += CHUNK) {
+        const part = data.subarray(i, Math.min(i + CHUNK, data.length))
+        await sendSafe(part)
+        pending -= part.length
+        if (S.interval) await sleep(S.interval)
+        state.progress = (y * ROW_BYTES + i) / bytes.length; emit()
+      }
+    }
+    pending = 0
     await sleep(700)
   } finally { state.busy = false; state.progress = 0; emit() }
 }
