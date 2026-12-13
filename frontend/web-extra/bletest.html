@@ -23,7 +23,8 @@
 <button data-mode="E">Test E: in Häppchen (100 Zeilen), nach jedem warten</button>
 <button data-mode="F">Test F: wie E, mit Bestätigung</button>
 <button data-mode="G">Test G: Häppchen, jedes als eigener Druckauftrag</button>
-<button data-mode="H" style="font-weight:bold">Test H: 200 Zeilen je Auftrag, genau wie Phomymo abgeschlossen</button>
+<button data-mode="I" style="font-weight:bold">Test I: wie H, nach jedem Auftrag Verbindung neu aufbauen</button>
+<button data-mode="H">Test H: 200 Zeilen je Auftrag, genau wie Phomymo abgeschlossen</button>
 <div id="log"></div>
 <script>
 'use strict';
@@ -41,10 +42,15 @@ document.getElementById('conn').onclick = async () => {
     if (!navigator.bluetooth) return log('Kein Bluetooth: bitte in Bluefy öffnen.');
     dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
     dev.addEventListener('gattserverdisconnected', () => log('!! Verbindung getrennt'));
+    await attach();
+  } catch (e) { log('Fehler beim Verbinden: ' + (e && e.message || e)); }
+};
+
+async function attach() {
     const srv = await dev.gatt.connect();
     let svc;
     for (const u of SERVICES) { try { svc = await srv.getPrimaryService(u); break; } catch (e) {} }
-    if (!svc) return log('Druckdienst nicht gefunden');
+    if (!svc) { log('Druckdienst nicht gefunden'); return; }
     ch = await svc.getCharacteristic(uuid(0xff02));
     log(`Verbunden: ${dev.name}. Schreiben: withResponse=${ch.properties.write}, withoutResponse=${ch.properties.writeWithoutResponse}`);
     try {
@@ -58,8 +64,7 @@ document.getElementById('conn').onclick = async () => {
       });
       log('Meldungen vom Drucker: an');
     } catch (e) { log('Meldungen vom Drucker: nicht verfügbar'); }
-  } catch (e) { log('Fehler beim Verbinden: ' + (e && e.message || e)); }
-};
+}
 
 function image() {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -82,7 +87,7 @@ async function write(buf, ack) {
 
 async function run(mode) {
   if (!ch) return log('Erst verbinden.');
-  if ('EFGH'.includes(mode)) return runSlices(mode);
+  if ('EFGHI'.includes(mode)) return runSlices(mode);
   const cfg = { A: { ack: false, chunk: 128, gap: 20, n1: 7 }, B: { ack: true, chunk: 128, gap: 0, n1: 7 },
                 C: { ack: true, chunk: 128, gap: 0, n1: 1 }, D: { ack: false, chunk: 128, gap: 60, n1: 1 } }[mode];
   const { data, rows } = image();
@@ -108,7 +113,7 @@ async function run(mode) {
 // Prints the image as separate small jobs (each well under the printer's buffer)
 // and waits until the printer reports the page done before sending the next one.
 async function runSlices(mode) {
-  const ack = mode === 'F', H_ = mode === 'H', perJob = mode === 'G' || H_, SL = H_ ? 200 : 100, chunk = 128, gap = ack ? 0 : 20;
+  const ack = mode === 'F', I_ = mode === 'I', H_ = mode === 'H' || I_, perJob = mode === 'G' || H_, SL = H_ ? 200 : 100, chunk = 128, gap = ack ? 0 : 20;
   const { data, rows } = image();
   notif = []; okCount = 0;
   log(`--- Test ${mode} startet (${data.length} Byte, Häppchen à ${SL} Zeilen) ---`);
@@ -129,6 +134,12 @@ async function runSlices(mode) {
     await jobStart();
     for (let r = 0; r < rows; r += SL) {
       const n = Math.min(SL, rows - r), part = data.subarray(r * ROW, (r + n) * ROW);
+      if (I_ && r > 0) {
+        try { dev.gatt.disconnect(); } catch (e) {}
+        await sleep(1500);
+        for (let t = 0; t < 3 && !(ch && dev.gatt.connected); t++) { try { await attach(); } catch (e) { log('Neu verbinden fehlgeschlagen: ' + (e && e.message || e)); await sleep(1000); } }
+        await sleep(300);
+      }
       if (perJob && r > 0) await jobStart();
       const done = waitDone(H_ ? 15000 : 8000);
       await write(new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW, 0, n & 255, n >> 8]), ack);
@@ -138,7 +149,7 @@ async function runSlices(mode) {
       }
       if (H_) { await sleep(300); await write(new Uint8Array([0x1b, 0x4a, 8]), ack); } // Phomymo job end: pause + ESC J 8
       const w = await done;
-      log(`Zeilen ${r}–${r + n - 1} gesendet, ` + (w >= 0 ? `Drucker fertig nach ${w} ms` : 'keine Fertig-Meldung (8 s gewartet)'));
+      log(`Zeilen ${r}–${r + n - 1} gesendet, ` + (w >= 0 ? `Drucker fertig nach ${w} ms` : `keine Fertig-Meldung (${H_ ? 15 : 8} s gewartet)`));
     }
     await write(new Uint8Array([0x1b, 0x4a, 8]), ack);
     log(`"01 01" kam ${okCount}×`);
