@@ -54,6 +54,7 @@ function build() {
         <div class="mwp-status"></div>
         <button type="button" class="action-btn primary mwp-connect"></button>
       </div>
+      <button type="button" class="action-btn mwp-all">Printer not listed? Show all Bluetooth devices</button>
       <div class="mwp-bar" hidden><div></div></div>
       <div class="mwp-err" hidden></div>
       <details>
@@ -71,6 +72,11 @@ function build() {
   root.querySelector('.mwp-connect')!.addEventListener('click', async () => {
     errorText = ''
     try { if (isConnected()) disconnect(); else await connect() } catch (e) { showPrintError(e) }
+    render()
+  })
+  root.querySelector('.mwp-all')!.addEventListener('click', async () => {
+    errorText = ''
+    try { await connect(true) } catch (e) { showPrintError(e) }
     render()
   })
   root.querySelector('.mwp-test')!.addEventListener('click', () => { errorText = ''; printBitmap(testPattern()).catch(showPrintError) })
@@ -98,6 +104,7 @@ function render() {
   btn.textContent = on ? 'Disconnect' : 'Connect printer'
   btn.classList.toggle('primary', !on)
   btn.disabled = state.connecting || !bluetoothAvailable()
+  root.querySelector<HTMLElement>('.mwp-all')!.hidden = on || !bluetoothAvailable()
   const bar = root.querySelector<HTMLElement>('.mwp-bar')!
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`

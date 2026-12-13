@@ -58,14 +58,15 @@ export const bluetoothAvailable = () => !!(navigator as any).bluetooth
 export const isConnected = () => !!(device && device.gatt && device.gatt.connected && ch)
 export const printerName = () => (device && device.name) || 'M02 Pro'
 
-export async function connect(): Promise<boolean> {
+export async function connect(showAll = false): Promise<boolean> {
   const bt = (navigator as any).bluetooth
   if (!bt) throw new Error('This browser has no Bluetooth. On iPhone, open this page in the Bluefy app.')
   state.connecting = true; emit()
   try {
     let dev: any
     try {
-      try {
+      if (showAll) dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
+      else try {
         dev = await bt.requestDevice({
           filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [BLE.services[0]] }],
           optionalServices: BLE.services,
