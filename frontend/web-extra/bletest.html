@@ -20,6 +20,8 @@
 <button data-mode="B">Test B: mit Bestätigung, normale Geschwindigkeit</button>
 <button data-mode="C">Test C: mit Bestätigung, Drucker langsam</button>
 <button data-mode="D">Test D: ohne Bestätigung, sehr gemächlich (128 Byte alle 60 ms)</button>
+<button data-mode="E">Test E: in Häppchen (100 Zeilen), nach jedem warten</button>
+<button data-mode="F">Test F: wie E, mit Bestätigung</button>
 <div id="log"></div>
 <script>
 'use strict';
@@ -30,7 +32,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const logEl = document.getElementById('log');
 const t0 = Date.now();
 function log(s) { logEl.textContent += `[${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}\n`; }
-let dev, ch, notif = [];
+let dev, ch, notif = [], okCount = 0;
 
 document.getElementById('conn').onclick = async () => {
   try {
@@ -48,7 +50,9 @@ document.getElementById('conn').onclick = async () => {
       await n.startNotifications();
       n.addEventListener('characteristicvaluechanged', ev => {
         const h = Array.from(new Uint8Array(ev.target.value.buffer)).map(x => x.toString(16).padStart(2, '0')).join(' ');
-        notif.push(h); log('Drucker meldet: ' + h);
+        notif.push(h);
+        if (h === '01 01') { okCount++; return; }
+        log('Drucker meldet: ' + h);
       });
       log('Meldungen vom Drucker: an');
     } catch (e) { log('Meldungen vom Drucker: nicht verfügbar'); }
@@ -76,10 +80,11 @@ async function write(buf, ack) {
 
 async function run(mode) {
   if (!ch) return log('Erst verbinden.');
+  if (mode === 'E' || mode === 'F') return runSlices(mode);
   const cfg = { A: { ack: false, chunk: 128, gap: 20, n1: 7 }, B: { ack: true, chunk: 128, gap: 0, n1: 7 },
                 C: { ack: true, chunk: 128, gap: 0, n1: 1 }, D: { ack: false, chunk: 128, gap: 60, n1: 1 } }[mode];
   const { data, rows } = image();
-  notif = [];
+  notif = []; okCount = 0;
   log(`--- Test ${mode} startet (${data.length} Byte) ---`);
   const start = Date.now(); let maxLat = 0, slow = 0;
   try {
@@ -95,7 +100,42 @@ async function run(mode) {
       if ((i / cfg.chunk) % 100 === 0) log(`${Math.round(i / 1024)} KB gesendet, ${(i / Math.max(1, Date.now() - start)).toFixed(1)} KB/s, längste Wartezeit ${maxLat} ms`);
     }
     await sleep(300); await write(new Uint8Array([0x1b, 0x4a, 8]), cfg.ack);
-    log(`Fertig gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s, ${(data.length / (Date.now() - start)).toFixed(1)} KB/s, längste Wartezeit ${maxLat} ms, ${slow}× über 1 s`);
+    log(`"01 01" kam ${okCount}×`); log(`Fertig gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s, ${(data.length / (Date.now() - start)).toFixed(1)} KB/s, längste Wartezeit ${maxLat} ms, ${slow}× über 1 s`);
+  } catch (e) { log('Fehler: ' + (e && e.message || e)); }
+}
+// Prints the image as separate small jobs (each well under the printer's buffer)
+// and waits until the printer reports the page done before sending the next one.
+async function runSlices(mode) {
+  const ack = mode === 'F', SL = 100, chunk = 128, gap = ack ? 0 : 20;
+  const { data, rows } = image();
+  notif = []; okCount = 0;
+  log(`--- Test ${mode} startet (${data.length} Byte, Häppchen à ${SL} Zeilen) ---`);
+  const start = Date.now();
+  const waitDone = ms => new Promise(res => {
+    const t = Date.now(), n0 = notif.length;
+    const iv = setInterval(() => {
+      if (notif.slice(n0).includes('1a 0f 0c')) { clearInterval(iv); res(Date.now() - t); }
+      else if (Date.now() - t > ms) { clearInterval(iv); res(-1); }
+    }, 20);
+  });
+  try {
+    await write(new Uint8Array([0x10, 0xff, 0xfe, 0x01]), ack); await sleep(50);
+    await write(new Uint8Array([0x1b, 0x40]), ack); await sleep(100);
+    await write(new Uint8Array([0x1b, 0x37, 7, 120, 2]), ack); await sleep(30);
+    for (let r = 0; r < rows; r += SL) {
+      const n = Math.min(SL, rows - r), part = data.subarray(r * ROW, (r + n) * ROW);
+      const done = waitDone(8000);
+      await write(new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW, 0, n & 255, n >> 8]), ack);
+      for (let i = 0; i < part.length; i += chunk) {
+        await write(part.subarray(i, i + chunk), ack);
+        if (gap) await sleep(gap);
+      }
+      const w = await done;
+      log(`Zeilen ${r}–${r + n - 1} gesendet, ` + (w >= 0 ? `Drucker fertig nach ${w} ms` : 'keine Fertig-Meldung (8 s gewartet)'));
+    }
+    await write(new Uint8Array([0x1b, 0x4a, 8]), ack);
+    log(`"01 01" kam ${okCount}×`);
+    log(`Fertig in ${((Date.now() - start) / 1000).toFixed(1)} s`);
   } catch (e) { log('Fehler: ' + (e && e.message || e)); }
 }
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => run(b.dataset.mode));
