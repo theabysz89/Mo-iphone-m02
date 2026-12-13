@@ -7,6 +7,8 @@ import {
   resetSettings, saveSettings, settings, state, testPattern, type Settings,
 } from './printer'
 
+declare const __WEB_BUILD__: string
+
 const css = `
 .mo-web-printer { margin-bottom: 0.75rem; }
 .mo-web-printer .mwp-body { padding: 0.5rem 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
@@ -68,6 +70,7 @@ function build() {
           <button type="button" class="action-btn mwp-test">Test print</button>
           <button type="button" class="action-btn mwp-reset">Reset</button>
         </div>
+        <div style="font-size:.75em;opacity:.6;margin-top:.5rem">Version ${__WEB_BUILD__}</div>
       </details>
     </div>`
   root.querySelector('.mwp-connect')!.addEventListener('click', async () => {

@@ -13,6 +13,7 @@ export default defineConfig(({ command, mode }) => {
     return {
       plugins: [vue()],
       base: './',
+      define: { __WEB_BUILD__: JSON.stringify((process.env.GITHUB_SHA || 'local').slice(0, 7)) },
       publicDir: 'web-public', // filled by build:web with app/static/{fonts,icons}
       resolve: {
         alias: [
