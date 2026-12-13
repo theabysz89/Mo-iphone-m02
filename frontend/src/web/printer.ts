@@ -10,7 +10,19 @@ export const PRINT_W = 576
 const ROW_BYTES = 78
 const MM = 300 / 25.4
 const HEAT = [40, 60, 80, 100, 120, 140, 160, 200]
-const BLE = { services: [0xff00, 0xffe0, 0xae30], write: 0xff02, notify: 0xff03 }
+// Full 128-bit UUID strings: some iOS Web Bluetooth browsers (Bluefy) don't accept short numbers.
+const uuid = (n: number) => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`
+const BLE = { services: [0xff00, 0xffe0, 0xae30].map(uuid), write: uuid(0xff02), notify: uuid(0xff03) }
+
+/** Turn whatever a Bluetooth call threw into a readable message. */
+export function bluetoothErrorText(e: unknown): string {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const x = e as any
+  let base: string
+  if (x instanceof Error || (x && typeof x === 'object' && (x.message || x.name))) base = [x.name, x.message].filter(Boolean).join(': ')
+  else { try { base = typeof x === 'string' ? x : JSON.stringify(x) } catch { base = String(x) } }
+  return `Bluetooth error (${base || 'unknown'}). Check that Bluetooth is on, the printer is on and not connected to another app or phone, and that Bluefy may use Bluetooth (iPhone Settings → Bluefy → Bluetooth). Then try again.`
+}
 
 export interface Settings {
   density: number // 1..8
@@ -53,16 +65,24 @@ export async function connect(): Promise<boolean> {
   try {
     let dev: any
     try {
-      dev = await bt.requestDevice({
-        filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [0xff00] }],
-        optionalServices: BLE.services,
-      })
+      try {
+        dev = await bt.requestDevice({
+          filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [BLE.services[0]] }],
+          optionalServices: BLE.services,
+        })
+      } catch (e: any) {
+        if (e && e.name === 'NotFoundError') return false // picker cancelled
+        console.warn('Filtered Bluetooth picker failed, showing all devices instead:', e)
+        dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
+      }
     } catch (e: any) {
       if (e && e.name === 'NotFoundError') return false // picker cancelled
-      throw e
+      console.error('Bluetooth requestDevice failed:', e)
+      throw new Error(bluetoothErrorText(e))
     }
     dev.addEventListener('gattserverdisconnected', () => { ch = null; emit() })
-    const server = await dev.gatt.connect()
+    let server: any
+    try { server = await dev.gatt.connect() } catch (e) { throw new Error(bluetoothErrorText(e)) }
     await sleep(150)
     let service: any = null
     for (const u of BLE.services) { try { service = await server.getPrimaryService(u); break } catch { /* next */ } }

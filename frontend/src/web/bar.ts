@@ -3,7 +3,7 @@
  * settings and a test print. Plain DOM so Mo's Vue components stay untouched.
  */
 import {
-  bluetoothAvailable, connect, disconnect, isConnected, onPrinterChange, printBitmap, printerName,
+  bluetoothAvailable, bluetoothErrorText, connect, disconnect, isConnected, onPrinterChange, printBitmap, printerName,
   resetSettings, saveSettings, settings, state, testPattern, type Settings,
 } from './printer'
 
@@ -34,7 +34,9 @@ const SLIDERS: [keyof Settings, string, number, number, number][] = [
 
 let errorText = ''
 export function showPrintError(e: unknown) {
-  errorText = e instanceof Error ? e.message : String(e)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const x = e as any
+  errorText = x instanceof Error ? x.message : x && x.message ? String(x.message) : bluetoothErrorText(x)
   render()
 }
 
