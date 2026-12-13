@@ -42,6 +42,9 @@ export function resetSettings() { Object.assign(settings, DEFAULTS); saveSetting
 export interface Bitmap { bits: Uint8Array; W: number; H: number } // bits: 1 = black
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+function withTimeout<T>(p: Promise<T>, ms: number, what = 'TIMEOUT'): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(what)), ms))])
+}
 
 type Listener = () => void
 const listeners = new Set<Listener>()
@@ -52,6 +55,7 @@ const emit = () => listeners.forEach((f) => f())
 let device: any = null
 let ch: any = null
 let noResp = true
+let ackOK = false // does this printer/browser answer write-with-response quickly?
 let queue: Promise<void> = Promise.resolve()
 export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false }
 
@@ -62,7 +66,7 @@ export const printerName = () => (device && device.name) || 'M02 Pro'
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
 /** Find the print channel on a connected device. */
-async function setup(dev: any) {
+async function setup(dev: any, probe = true) {
   const server = await dev.gatt.connect()
   await sleep(150)
   let service: any = null
@@ -74,6 +78,13 @@ async function setup(dev: any) {
   }
   if (!c) throw new Error('The printer has no writable channel.')
   noResp = !!c.properties.writeWithoutResponse
+  // Some iOS browsers never resolve acknowledged writes to this printer, which
+  // froze printing at 0%. Probe once with a harmless ESC @ and remember.
+  if (probe) ackOK = false
+  if (probe && c.properties.write && c.writeValueWithResponse) {
+    try { await withTimeout(c.writeValueWithResponse(new Uint8Array([0x1b, 0x40])), 1500); ackOK = true } catch { ackOK = false }
+  }
+  if (!ackOK && !noResp) ackOK = true // no other way to write; rely on the timeout below
   try {
     const n = await service.getCharacteristic(BLE.notify)
     await n.startNotifications()
@@ -90,7 +101,7 @@ let manualDisconnect = false
 async function reconnect(): Promise<boolean> {
   if (!device || manualDisconnect) return false
   for (let i = 0; i < 3; i++) {
-    try { await sleep(400 + i * 600); await setup(device); emit(); return true } catch { /* retry */ }
+    try { await sleep(400 + i * 600); await setup(device, false); emit(); return true } catch { /* retry */ }
   }
   return false
 }
@@ -130,16 +141,20 @@ export async function connect(showAll = false): Promise<boolean> {
 
 export function disconnect() { manualDisconnect = true; try { device?.gatt?.disconnect() } catch { /* ignore */ } ch = null; emit() }
 
+const useAck = () => !!ch && ((settings.reliable && ackOK) || !noResp || !ch.writeValueWithoutResponse)
+
 async function send(bytes: Uint8Array | number[]) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   if (!ch) throw new Error('LOST')
-  // Reliable mode: wait for the printer to acknowledge every chunk. Slower, but iOS
-  // drops the connection when unacknowledged writes pile up faster than the printer prints.
-  const canAck = ch.properties.write
-  if ((settings.reliable && canAck) || !noResp || !ch.writeValueWithoutResponse) {
-    return ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf)
+  if (useAck()) {
+    try {
+      return await withTimeout(ch.writeValueWithResponse ? ch.writeValueWithResponse(buf) : ch.writeValue(buf), 4000)
+    } catch (e) {
+      if ((e as Error).message === 'TIMEOUT') { ackOK = false; throw new Error('STALLED') }
+      throw e
+    }
   }
-  try { return await ch.writeValueWithoutResponse(buf) } catch (e) { if (canAck) { noResp = false; return ch.writeValue(buf) } throw e }
+  return withTimeout(ch.writeValueWithoutResponse(buf), 4000)
 }
 
 export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uint8Array {
@@ -161,6 +176,7 @@ let pending = 0
 /** Send one chunk; on a dropped connection, reconnect and carry on. */
 async function sendSafe(chunk: Uint8Array | number[]) {
   try { return await send(chunk) } catch (e) {
+    if ((e as Error).message === 'STALLED') throw new Error('The printer stopped answering, so I switched to fast sending. Turn the printer off and on, then print again.')
     if (isConnected() && (e as Error).message !== 'LOST') throw e
     if (await reconnect()) return send(chunk)
     throw new Error('The printer connection dropped. Tap “Connect printer” and print again.')
@@ -195,7 +211,8 @@ async function printNow(img: Bitmap) {
         const part = data.subarray(i, Math.min(i + CHUNK, data.length))
         await sendSafe(part)
         pending -= part.length
-        if (S.interval) await sleep(S.interval)
+        const gap = useAck() ? S.interval : Math.max(S.interval, 20)
+        if (gap) await sleep(gap)
         state.progress = (y * ROW_BYTES + i) / bytes.length; emit()
       }
     }
