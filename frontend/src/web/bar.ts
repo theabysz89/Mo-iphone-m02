@@ -113,7 +113,10 @@ function render() {
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`
   const err = root.querySelector<HTMLElement>('.mwp-err')!
-  err.hidden = !errorText; err.textContent = errorText
+  const low = on && state.battery != null && state.battery <= 20
+    ? `Printer battery low (${state.battery}%). Charge it: on a low battery prints stop partway and the printer switches off.` : ''
+  const msg = [errorText, low].filter(Boolean).join(' ')
+  err.hidden = !msg; err.textContent = msg
   root.querySelectorAll<HTMLInputElement>('[data-k]').forEach((el) => {
     const v = (settings as unknown as Record<string, number | boolean>)[el.dataset.k!]
     if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v)

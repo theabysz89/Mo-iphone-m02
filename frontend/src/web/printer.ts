@@ -90,11 +90,25 @@ async function setup(dev: any, probe = true) {
     await n.startNotifications()
     n.addEventListener('characteristicvaluechanged', (ev: any) => {
       const b = new Uint8Array(ev.target.value.buffer)
-      for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04 && b[i + 2] <= 100) state.battery = b[i + 2]
+      // 1A 04 nn = battery; A1..A4 are Phomemo's "almost empty" codes (see Phomymo)
+      const LOW: Record<number, number> = { 0xa4: 0, 0xa3: 3, 0xa2: 5, 0xa1: 10 }
+      for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04) {
+        const v = b[i + 2]
+        if (v in LOW) state.battery = LOW[v]; else if (v <= 100) state.battery = v
+      }
       emit()
     })
+    notifying = true
   } catch { /* battery is optional */ }
   ch = c
+  if (probe) queryBattery()
+}
+
+let notifying = false
+function queryBattery() {
+  if (!notifying || !ch) return
+  const w = ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse.bind(ch) : ch.writeValue.bind(ch)
+  withTimeout(w(new Uint8Array([0x1f, 0x11, 0x08])), 2000).catch(() => undefined)
 }
 
 let manualDisconnect = false
@@ -218,6 +232,7 @@ async function printNow(img: Bitmap) {
     }
     pending = 0
     await sleep(700)
+    queryBattery()
   } finally { state.busy = false; state.progress = 0; emit() }
 }
 
