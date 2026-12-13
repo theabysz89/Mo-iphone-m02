@@ -30,11 +30,11 @@ export interface Settings {
   feed: number // blank paper after a print, mm
   offset: number // left margin in dots
   interval: number // ms between BLE chunks
-  split: boolean // send in 255-row blocks
+  split: boolean // send in 255-row blocks (the printer counts block bytes in 16 bits)
   reliable: boolean // wait for an acknowledgement after every chunk
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: false, reliable: false }
-const KEY = 'mo.web.printer.v3' // v3: same pacing as m02pro-tools (128 B / 20 ms, one block)
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 20, split: true, reliable: false }
+const KEY = 'mo.web.printer.v4' // v4: 255-row blocks (one block > 64 KB wraps in the printer)
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -232,7 +232,6 @@ async function printNow(img: Bitmap) {
     }
     pending = 0
     await sleep(700)
-    queryBattery()
   } finally { state.busy = false; state.progress = 0; emit() }
 }
 
