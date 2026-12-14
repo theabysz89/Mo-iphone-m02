@@ -81,7 +81,7 @@ async function job(payload, escJ = true) {
   log((await done) ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
 }
 function raster(bits, W, H, mode = 0) {
-  const rb = Math.ceil(W / 8), out = new Uint8Array(8 + rb * H);
+  const rb = 78, out = new Uint8Array(8 + rb * H); // M02 Pro: always 78 bytes/row, otherwise the job never ends and repeats
   out.set([0x1d, 0x76, 0x30, mode, rb & 255, rb >> 8, H & 255, H >> 8]);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bits[y * W + x]) out[8 + y * rb + (x >> 3)] |= 0x80 >> (x & 7);
   return out;
