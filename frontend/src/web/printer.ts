@@ -34,8 +34,9 @@ export interface Settings {
   chunk: number // bytes per BLE packet
   speed: number // unused since v7
   half: boolean // print cards at half width: one small job, about 4x faster
+  compact: boolean // small art + large text at full width, one or two short jobs
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false }
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false }
 const KEY = 'mo.web.printer.v7' // v7: small jobs + reconnect per part, official-app framing
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
@@ -281,8 +282,8 @@ function greyOf(src: CanvasImageSource & { width: number; height: number }, W: n
   return { grey, W, H, mean: sum / (W * H) }
 }
 
-export function ditherImage(src: CanvasImageSource & { width: number; height: number }): Bitmap {
-  const { grey, W, H, mean } = greyOf(src, settings.half ? PRINT_W / 2 : PRINT_W)
+export function ditherImage(src: CanvasImageSource & { width: number; height: number }, width?: number): Bitmap {
+  const { grey, W, H, mean } = greyOf(src, width ?? (settings.half ? PRINT_W / 2 : PRINT_W))
   let f = mean < 100 && mean >= 1 ? 140 / mean : 1 // auto-brighten dark art
   f += settings.bright / 100
   if (f > 1) for (let i = 0; i < grey.length; i++) grey[i] = Math.min(255, grey[i] * f)

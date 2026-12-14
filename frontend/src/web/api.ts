@@ -9,7 +9,7 @@ import type {
   CardData, CardSearchResult, DecklistLookupResult, DecklistPrintEntry, Stats,
   TokenDetail, TokenSearchResult, Top8Index,
 } from '../api'
-import { bitmapToBlobUrl, ditherImage, printBitmap, stack, type Bitmap } from './printer'
+import { bitmapToBlobUrl, ditherImage, PRINT_W, printBitmap, settings, stack, type Bitmap } from './printer'
 import { showPrintError } from './bar'
 
 export type {
@@ -97,18 +97,55 @@ async function loadImage(url: string): Promise<ImageBitmap | HTMLImageElement> {
   return new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = URL.createObjectURL(blob) })
 }
 
+/** Compact layout: small art top left, name/cost/type beside it, rules text below in large type. */
+async function compactBitmap(c: Sf): Promise<Bitmap> {
+  const f = face(c), W = PRINT_W, AW = 232
+  const u = c.image_uris ?? c.card_faces?.[0]?.image_uris
+  const art = u?.art_crop ? ditherImage(await loadImage(u.art_crop), AW) : null
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = 1600
+  const g = cv.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); g.fillStyle = '#000'; g.textBaseline = 'top'
+  const wrap = (txt: string, font: string, lh: number, x: number, y: number, maxW: number) => {
+    g.font = font
+    for (const para of txt.split('\n')) {
+      let line = ''
+      for (const word of para.split(' ')) {
+        const t = line ? line + ' ' + word : word
+        if (g.measureText(t).width > maxW && line) { g.fillText(line, x, y); y += lh; line = word } else line = t
+      }
+      if (line) { g.fillText(line, x, y); y += lh }
+    }
+    return y
+  }
+  const tx = art ? AW + 10 : 4, tw = W - tx - 4
+  let y = wrap(f.name || c.name, 'bold 30px Georgia, serif', 34, tx, 2, tw)
+  if (f.mana_cost) y = wrap(f.mana_cost.replace(/[{}]/g, (m: string) => (m === '{' ? '' : ' ')).trim(), 'bold 24px sans-serif', 28, tx, y + 2, tw)
+  y = wrap(f.type_line || c.type_line || '', 'italic 22px Georgia, serif', 26, tx, y + 4, tw)
+  const pt = f.power != null ? `${f.power}/${f.toughness}` : f.loyalty != null ? `Loyalty ${f.loyalty}` : ''
+  if (pt) y = wrap(pt, 'bold 28px sans-serif', 32, tx, y + 4, tw)
+  y = Math.max(y, art ? art.H : 0) + 8
+  g.fillRect(0, y, W, 2); y += 8
+  y = wrap(oracle(c), '24px Georgia, serif', 28, 4, y, W - 8) + 4
+  const H = y, d = g.getImageData(0, 0, W, H).data, bits = new Uint8Array(W * H)
+  for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 140 ? 1 : 0
+  if (art) for (let r = 0; r < art.H && r < H; r++) bits.set(art.bits.subarray(r * AW, (r + 1) * AW), r * W)
+  return { bits, W, H }
+}
+
 function bitmapFor(c: Sf): Promise<Bitmap> {
-  let p = bitmaps.get(c.id)
+  const key = `${c.id}|${settings.compact ? 'c' : settings.half ? 'h' : 'f'}`
+  let p = bitmaps.get(key)
   if (!p) {
     p = (async () => {
+      if (settings.compact) return compactBitmap(c)
       const urls = faceImages(c)
       if (!urls.length) throw new Error(`No image for ${c.name}.`)
       const parts: Bitmap[] = []
       for (const u of urls) parts.push(ditherImage(await loadImage(u))) // double-faced: one continuous strip
       return stack(parts)
     })()
-    p.catch(() => bitmaps.delete(c.id))
-    bitmaps.set(c.id, p)
+    p.catch(() => bitmaps.delete(key))
+    bitmaps.set(key, p)
   }
   return p
 }

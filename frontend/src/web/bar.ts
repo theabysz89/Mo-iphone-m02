@@ -64,7 +64,8 @@ function build() {
         <div class="mwp-set">
           ${SLIDERS.map(([k, label, min, max, step]) => `<label for="mwp-${k}">${label}</label><input type="range" id="mwp-${k}" data-k="${k}" min="${min}" max="${max}" step="${step}"><output data-o="${k}"></output>`).join('')}
         </div>
-        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (much faster)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (faster)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="compact"> Compact: small art + large text (fastest)</label>
         <div class="mwp-row" style="margin-top:.5rem">
           <button type="button" class="action-btn mwp-test">Test print</button>
           <button type="button" class="action-btn mwp-reset">Reset</button>
