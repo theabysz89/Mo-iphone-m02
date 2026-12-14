@@ -30,7 +30,8 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="10" style="font-weight:bold">10: Eine einzige Frage an den Drucker (ohne Bestätigung), Antworten zählen</button>
 <button data-t="11" style="font-weight:bold">11: Eine einzige Frage an den Drucker (mit Bestätigung), Antworten zählen</button>
 <button data-t="12">12: Wie 8, aber beim ersten „fertig“ sofort Verbindung trennen</button>
-<button data-t="13" style="font-weight:bold">13: Ganze Karte: Teil drucken, bei „fertig“ trennen, neu verbinden, nächster Teil</button>
+<button data-t="14" style="font-weight:bold">14: Kleine Karte in einem Stück (36 Byte/Zeile), trennen bei „fertig“ oder nach Zeit</button>
+<button data-t="13">13: Ganze Karte: Teil drucken, bei „fertig“ trennen, neu verbinden, nächster Teil</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -87,7 +88,7 @@ async function job(payload, escJ = true) {
   log((await done) ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
 }
 function raster(bits, W, H, mode = 0) {
-  const rb = 78, out = new Uint8Array(8 + rb * H); // M02 Pro: always 78 bytes/row, otherwise the job never ends and repeats
+  const rb = arguments[4] || 78, out = new Uint8Array(8 + rb * H); // M02 Pro: always 78 bytes/row, otherwise the job never ends and repeats
   out.set([0x1d, 0x76, 0x30, mode, rb & 255, rb >> 8, H & 255, H >> 8]);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bits[y * W + x]) out[8 + y * rb + (x >> 3)] |= 0x80 >> (x & 7);
   return out;
@@ -179,6 +180,20 @@ async function run(t) {
       const ok = await done;
       if (ok && t === '12') { try { dev.gatt.disconnect(); } catch (e) {} log('Fertig gemeldet: Verbindung sofort getrennt'); }
       log(ok ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
+    } else if (t === '14') {
+      const W = 288, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
+      preview(bits, W, H);
+      const r = raster(bits, W, H, 0, 36);
+      const all = new Uint8Array(5 + r.length + 3);
+      all.set([0x1b, 0x40, 0x1b, 0x61, 0x01]); all.set(r, 5); all.set([0x1b, 0x64, 0x02], 5 + r.length);
+      const done = waitDone(60000), start = Date.now();
+      for (let i = 0; i < all.length; i += 128) { await w(all.subarray(i, i + 128)); await sleep(20); }
+      const sent = Date.now();
+      log(`${(all.length / 1024).toFixed(1)} KB gesendet in ${((sent - start) / 1000).toFixed(1)} s`);
+      const timer = sleep(Math.round(H / 80 * 1000) + 300).then(() => false);
+      const ok = await Promise.race([done, timer]);
+      try { dev.gatt.disconnect(); } catch (e) {}
+      log((ok ? 'Fertig-Meldung' : 'Zeit abgelaufen') + ` ${((Date.now() - sent) / 1000).toFixed(1)} s nach dem Senden, getrennt`);
     } else if (t === '13') {
       const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
       preview(bits, W, H);
