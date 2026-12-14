@@ -24,7 +24,9 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="4">4: Nur Text in der eingebauten Druckerschrift</button>
 <button data-t="5">5: Ganze Karte in 4 Teilen, nach jedem Teil neu verbinden</button>
 <button data-t="6" style="font-weight:bold">6: Wie 5, aber Auftragsende wie m02pro-tools (ohne Vorschub-Befehl)</button>
-<button data-t="7" style="font-weight:bold">7: Wie 6, aber ohne Neuverbinden</button>
+<button data-t="7">7: Wie 6, aber ohne Neuverbinden</button>
+<button data-t="8" style="font-weight:bold">8: Ablauf der Original-Android-App (phomemo-tools), nur oberer Teil</button>
+<button data-t="9" style="font-weight:bold">9: Ablauf der Original-Android-App, ganze Karte</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -147,6 +149,20 @@ async function run(t) {
       let s = `${c.name}  ${c.mana_cost || ''}\n${c.type_line || ''}\n--------------------------------\n${c.oracle_text || ''}\n`;
       if (c.power != null) s += `${c.power}/${c.toughness}\n`;
       await job(new Uint8Array([...new TextEncoder().encode(ascii(s)), 0x0a, 0x1b, 0x64, 2]));
+    } else if (t === '8' || t === '9') {
+      // Sequence sniffed from the official Android app (vivier/phomemo-tools, rastertopm02_t02.py):
+      // ESC @, ESC a 1, GS v 0 blocks of at most 255 rows, ESC d n. No 10 ff fe 01 prefix, no ESC 7.
+      const W = 576, H0 = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H0);
+      const H = t === '8' ? 200 : H0;
+      preview(bits.subarray(0, W * H), W, H);
+      const parts = [new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01])];
+      for (let y = 0; y < H; y += 255) { const n = Math.min(255, H - y); parts.push(raster(bits.subarray(y * W, (y + n) * W), W, n)); }
+      parts.push(new Uint8Array([0x1b, 0x64, 0x02]));
+      const all = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+      const done = waitDone(30000), start = Date.now();
+      for (let i = 0; i < all.length; i += 128) { await w(all.subarray(i, i + 128)); await sleep(20); }
+      log(`${(all.length / 1024).toFixed(1)} KB gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s`);
+      log((await done) ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
     } else if ('567'.includes(t)) {
       const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
       preview(bits, W, H);
