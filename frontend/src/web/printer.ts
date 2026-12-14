@@ -212,7 +212,7 @@ export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uin
  *   always arrives intact), and on "page done" we disconnect at once, reconnect and send
  *   the next part.
  */
-const PART_ROWS = 270 // ~21 KB; up to ~300 rows (24 KB) arrived intact in tests
+const PART_ROWS = 200 // ~16 KB: proven on the real printer (270 rows with shorter pauses lost data)
 
 async function connectForPart() {
   for (let i = 0; i < 4 && !isConnected(); i++) {
@@ -232,7 +232,7 @@ async function printNow(img: Bitmap) {
   const t0 = Date.now()
   try {
     for (let y = 0; y < HT; y += PART_ROWS) {
-      if (y > 0) { await sleep(500); await connectForPart(); await sleep(150) }
+      if (y > 0) { await sleep(1200); await connectForPart(); await sleep(300) }
       const rows = Math.min(PART_ROWS, HT - y), last = y + rows >= HT
       const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
       const job = new Uint8Array(5 + 8 + data.length + (last ? 3 : 0))
