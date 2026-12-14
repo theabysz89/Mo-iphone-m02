@@ -29,6 +29,7 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="9">9: Ablauf der Original-Android-App, ganze Karte</button>
 <button data-t="10" style="font-weight:bold">10: Eine einzige Frage an den Drucker (ohne Bestätigung), Antworten zählen</button>
 <button data-t="11" style="font-weight:bold">11: Eine einzige Frage an den Drucker (mit Bestätigung), Antworten zählen</button>
+<button data-t="12" style="font-weight:bold">12: Wie 8, aber beim ersten „fertig“ sofort Verbindung trennen</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -161,11 +162,11 @@ async function run(t) {
       let s = `${c.name}  ${c.mana_cost || ''}\n${c.type_line || ''}\n--------------------------------\n${c.oracle_text || ''}\n`;
       if (c.power != null) s += `${c.power}/${c.toughness}\n`;
       await job(new Uint8Array([...new TextEncoder().encode(ascii(s)), 0x0a, 0x1b, 0x64, 2]));
-    } else if (t === '8' || t === '9') {
+    } else if (t === '8' || t === '9' || t === '12') {
       // Sequence sniffed from the official Android app (vivier/phomemo-tools, rastertopm02_t02.py):
       // ESC @, ESC a 1, GS v 0 blocks of at most 255 rows, ESC d n. No 10 ff fe 01 prefix, no ESC 7.
       const W = 576, H0 = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H0);
-      const H = t === '8' ? 200 : H0;
+      const H = t === '9' ? H0 : 200;
       preview(bits.subarray(0, W * H), W, H);
       const parts = [new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01])];
       for (let y = 0; y < H; y += 255) { const n = Math.min(255, H - y); parts.push(raster(bits.subarray(y * W, (y + n) * W), W, n)); }
@@ -174,7 +175,9 @@ async function run(t) {
       const done = waitDone(30000), start = Date.now();
       for (let i = 0; i < all.length; i += 128) { await w(all.subarray(i, i + 128)); await sleep(20); }
       log(`${(all.length / 1024).toFixed(1)} KB gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s`);
-      log((await done) ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
+      const ok = await done;
+      if (ok && t === '12') { try { dev.gatt.disconnect(); } catch (e) {} log('Fertig gemeldet: Verbindung sofort getrennt'); }
+      log(ok ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
     } else if ('567'.includes(t)) {
       const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
       preview(bits, W, H);
