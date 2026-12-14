@@ -23,6 +23,8 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="3">3: Nur Text als Bild (Name, Kosten, Typ, Text, Stärke)</button>
 <button data-t="4">4: Nur Text in der eingebauten Druckerschrift</button>
 <button data-t="5">5: Ganze Karte in 4 Teilen, nach jedem Teil neu verbinden</button>
+<button data-t="6" style="font-weight:bold">6: Wie 5, aber Auftragsende wie m02pro-tools (ohne Vorschub-Befehl)</button>
+<button data-t="7" style="font-weight:bold">7: Wie 6, aber ohne Neuverbinden</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -68,13 +70,13 @@ function waitDone(ms) {
   }, 20); });
 }
 // Exactly Phomymo's M02 sequence: prefix, ESC @, ESC 7, payload in 128 B every 20 ms, 300 ms, ESC J 8.
-async function job(payload) {
+async function job(payload, escJ = true) {
   const done = waitDone(20000), start = Date.now();
   await w([0x10, 0xff, 0xfe, 0x01]); await sleep(50);
   await w([0x1b, 0x40]); await sleep(100);
   await w([0x1b, 0x37, 7, 120, 2]); await sleep(30);
   for (let i = 0; i < payload.length; i += 128) { await w(payload.subarray(i, i + 128)); await sleep(20); }
-  await sleep(300); await w([0x1b, 0x4a, 8]);
+  await sleep(300); if (escJ) await w([0x1b, 0x4a, 8]);
   log(`${(payload.length / 1024).toFixed(1)} KB gesendet in ${((Date.now() - start) / 1000).toFixed(1)} s`);
   log((await done) ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
 }
@@ -145,19 +147,19 @@ async function run(t) {
       let s = `${c.name}  ${c.mana_cost || ''}\n${c.type_line || ''}\n--------------------------------\n${c.oracle_text || ''}\n`;
       if (c.power != null) s += `${c.power}/${c.toughness}\n`;
       await job(new Uint8Array([...new TextEncoder().encode(ascii(s)), 0x0a, 0x1b, 0x64, 2]));
-    } else if (t === '5') {
+    } else if ('567'.includes(t)) {
       const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
       preview(bits, W, H);
       const part = Math.ceil(H / 4);
       for (let y = 0, k = 1; y < H; y += part, k++) {
-        if (k > 1) {
+        if (k > 1 && t !== '7') {
           try { dev.gatt.disconnect(); } catch (e) {}
           await sleep(1500);
           for (let a = 0; a < 3 && !dev.gatt.connected; a++) { try { await attach(); } catch (e) { log('Neu verbinden: ' + e.message); await sleep(1000); } }
         }
         const n = Math.min(part, H - y);
         log(`Teil ${k}: Zeilen ${y}–${y + n - 1}`);
-        await job(raster(bits.subarray(y * W, (y + n) * W), W, n));
+        await job(raster(bits.subarray(y * W, (y + n) * W), W, n), t === '5');
       }
     }
   } catch (e) { log('Fehler: ' + (e && e.message || e)); }
