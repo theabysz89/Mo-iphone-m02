@@ -231,9 +231,11 @@ async function printNow(img: Bitmap) {
   state.busy = true; state.progress = 0; emit()
   const t0 = Date.now()
   try {
-    for (let y = 0; y < HT; y += PART_ROWS) {
+    // Even parts, so the last one is never a tiny strip of blank feed rows (those ran slowly and repeated).
+    const per = Math.ceil(HT / Math.ceil(HT / PART_ROWS))
+    for (let y = 0; y < HT; y += per) {
       if (y > 0) { await sleep(1200); await connectForPart(); await sleep(300) }
-      const rows = Math.min(PART_ROWS, HT - y), last = y + rows >= HT
+      const rows = Math.min(per, HT - y), last = y + rows >= HT
       const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
       const job = new Uint8Array(5 + 8 + data.length + (last ? 3 : 0))
       job.set([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
