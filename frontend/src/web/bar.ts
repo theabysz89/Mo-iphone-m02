@@ -114,7 +114,7 @@ function render() {
   const bar = root.querySelector<HTMLElement>('.mwp-bar')!
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`
-  root.querySelector('.mwp-last')!.textContent = (state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet') + (state.rate ? ` · ${state.rate} KB/s` : '')
+  root.querySelector('.mwp-last')!.textContent = (state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet') + (state.rate ? ` · ${state.rate} KB/s` : '') + (state.batteryRaw ? ` · battery ${state.batteryRaw}` : '')
   const err = root.querySelector<HTMLElement>('.mwp-err')!
   const low = on && state.battery != null && state.battery <= 20
     ? `Printer battery low (${state.battery}%). Charge it: on a low battery prints stop partway and the printer switches off.` : ''

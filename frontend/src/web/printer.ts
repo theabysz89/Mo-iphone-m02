@@ -61,7 +61,7 @@ let ch: any = null
 let noResp = true
 let ackOK = false // does this printer/browser answer write-with-response quickly?
 let queue: Promise<void> = Promise.resolve()
-export const state = { battery: null as number | null, busy: false, progress: 0, connecting: false, lastMessage: '', rate: 0 }
+export const state = { battery: null as number | null, batteryRaw: '', busy: false, progress: 0, connecting: false, lastMessage: '', rate: 0 }
 
 type Done = 'complete' | 'cancelled' | 'timeout'
 let waiters: ((r: Done) => void)[] = []
@@ -111,6 +111,7 @@ async function setup(dev: any, probe = true) {
       const LOW: Record<number, number> = { 0xa4: 0, 0xa3: 3, 0xa2: 5, 0xa1: 10 }
       for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0x1a && b[i + 1] === 0x04) {
         const v = b[i + 2]
+        state.batteryRaw = `1a 04 ${v.toString(16).padStart(2, '0')}`
         if (v in LOW) state.battery = LOW[v]; else if (v <= 100) state.battery = v
       }
       // 1A 0F 0C = page finished, 1A 0B B8 = job rejected (see Phomymo's waitForPrintComplete)
