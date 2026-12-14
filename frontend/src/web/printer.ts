@@ -42,7 +42,7 @@ export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getI
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
 
-export interface Bitmap { bits: Uint8Array; W: number; H: number } // bits: 1 = black
+export interface Bitmap { bits: Uint8Array; W: number; H: number; feedMm?: number } // bits: 1 = black
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 function withTimeout<T>(p: Promise<T>, ms: number, what = 'TIMEOUT'): Promise<T> {
@@ -213,6 +213,7 @@ export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uin
  *   the next part.
  */
 const SINGLE_ROWS = 290
+const LEAD_ROWS = 16
 const PART_ROWS = 200 // ~16 KB: proven on the real printer (270 rows with shorter pauses lost data)
 
 async function connectForPart() {
@@ -225,7 +226,7 @@ async function connectForPart() {
 async function printNow(img: Bitmap) {
   if (!isConnected() && !(await reconnect())) throw new Error('Printer not connected. Tap “Connect printer” at the top first.')
   const S = settings
-  const HT = img.H + Math.round(S.feed * MM)
+  const HT = img.H + Math.round((img.feedMm ?? S.feed) * MM)
   const bytes = buildRaster(img, HT, S.offset)
   const CHUNK = Math.max(20, Math.min(180, S.chunk | 0 || 128))
   const gap = S.interval | 0
@@ -251,10 +252,13 @@ async function printNow(img: Bitmap) {
       if (y > 0) { await sleep(1200); await connectForPart(); await sleep(300) }
       const rows = cuts[ci] - y, last = cuts[ci] >= HT
       const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
-      const job = new Uint8Array(5 + 8 + data.length + (last ? 3 : 0))
-      job.set([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
-      job.set(data, 13)
-      if (last) job.set([0x1b, 0x64, 0x02], 13 + data.length)
+      // Blank lead rows: between "page done" and our disconnect the printer starts the part
+      // again for a moment; with a blank start that restart prints nothing visible.
+      const lead = nParts > 1 ? LEAD_ROWS : LEAD_ROWS / 2, total = rows + lead
+      const job = new Uint8Array(5 + 8 + lead * ROW_BYTES + data.length + (last ? 3 : 0))
+      job.set([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, total & 255, total >> 8])
+      job.set(data, 13 + lead * ROW_BYTES)
+      if (last) job.set([0x1b, 0x64, 0x02], 13 + lead * ROW_BYTES + data.length)
       const done = waitForPrintComplete(20000)
       for (let i = 0; i < job.length; i += CHUNK) {
         await send(job.subarray(i, Math.min(i + CHUNK, job.length)))
