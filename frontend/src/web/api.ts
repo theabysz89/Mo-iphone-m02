@@ -99,7 +99,7 @@ async function loadImage(url: string): Promise<ImageBitmap | HTMLImageElement> {
 
 /** Compact layout: small art top left, name/cost/type beside it, rules text below in large type. */
 async function compactBitmap(c: Sf): Promise<Bitmap> {
-  const f = face(c), W = PRINT_W, AW = 232
+  const f = face(c), W = PRINT_W, AW = 200
   const u = c.image_uris ?? c.card_faces?.[0]?.image_uris
   const art = u?.art_crop ? ditherImage(await loadImage(u.art_crop), AW) : null
   const cv = document.createElement('canvas'); cv.width = W; cv.height = 1600
@@ -123,9 +123,9 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
   y = wrap(f.type_line || c.type_line || '', 'italic 22px Georgia, serif', 26, tx, y + 4, tw)
   const pt = f.power != null ? `${f.power}/${f.toughness}` : f.loyalty != null ? `Loyalty ${f.loyalty}` : ''
   if (pt) y = wrap(pt, 'bold 28px sans-serif', 32, tx, y + 4, tw)
-  y = Math.max(y, art ? art.H : 0) + 8
-  g.fillRect(0, y, W, 2); y += 8
-  y = wrap(oracle(c), '24px Georgia, serif', 28, 4, y, W - 8) + 4
+  y = Math.max(y, art ? art.H : 0) + 6
+  g.fillRect(0, y, W, 2); y += 6
+  y = wrap(oracle(c), '23px Georgia, serif', 26, 4, y, W - 8) + 2
   const H = y, d = g.getImageData(0, 0, W, H).data, bits = new Uint8Array(W * H)
   for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 140 ? 1 : 0
   if (art) for (let r = 0; r < art.H && r < H; r++) bits.set(art.bits.subarray(r * AW, (r + 1) * AW), r * W)

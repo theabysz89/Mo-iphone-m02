@@ -212,6 +212,7 @@ export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uin
  *   always arrives intact), and on "page done" we disconnect at once, reconnect and send
  *   the next part.
  */
+const SINGLE_ROWS = 290
 const PART_ROWS = 200 // ~16 KB: proven on the real printer (270 rows with shorter pauses lost data)
 
 async function connectForPart() {
@@ -232,7 +233,8 @@ async function printNow(img: Bitmap) {
   const t0 = Date.now()
   try {
     // Even parts, so the last one is never a tiny strip of blank feed rows (those ran slowly and repeated).
-    const per = Math.ceil(HT / Math.ceil(HT / PART_ROWS))
+    // A single job right after connecting may be a bit larger (~22 KB arrived intact), which keeps compact cards to one part.
+    const per = HT <= SINGLE_ROWS ? HT : Math.ceil(HT / Math.ceil(HT / PART_ROWS))
     for (let y = 0; y < HT; y += per) {
       if (y > 0) { await sleep(1200); await connectForPart(); await sleep(300) }
       const rows = Math.min(per, HT - y), last = y + rows >= HT
