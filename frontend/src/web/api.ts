@@ -99,7 +99,15 @@ async function loadImage(url: string): Promise<ImageBitmap | HTMLImageElement> {
 
 /** Compact layout: small art top left, name/cost/type beside it, rules text below in large type. */
 async function compactBitmap(c: Sf): Promise<Bitmap> {
-  const f = face(c), W = PRINT_W, AW = 200
+  const f = face(c), W = PRINT_W
+  let text = oracle(c)
+  if (settings.noReminder) {
+    const stripped = text.replace(/ ?\([^()]*\)/g, '').replace(/\n{2,}/g, '\n').trim()
+    if (stripped) text = stripped // keep it if the parentheses are the card's only text (basic lands, Dryad Arbor)
+  }
+  // Little or no rules text (tokens, vanilla creatures): bigger art and much bigger name/type/P/T.
+  const big = text.length < 70
+  const AW = big ? 240 : 200
   const u = c.image_uris ?? c.card_faces?.[0]?.image_uris
   const art = u?.art_crop ? ditherImage(await loadImage(u.art_crop), AW) : null
   const cv = document.createElement('canvas'); cv.width = W; cv.height = 1600
@@ -118,22 +126,19 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
     return y
   }
   const tx = art ? AW + 10 : 4, tw = W - tx - 4
-  let y = wrap(f.name || c.name, 'bold 30px Georgia, serif', 34, tx, 2, tw)
-  if (f.mana_cost) y = wrap(f.mana_cost.replace(/[{}]/g, (m: string) => (m === '{' ? '' : ' ')).trim(), 'bold 24px sans-serif', 28, tx, y + 2, tw)
-  y = wrap(f.type_line || c.type_line || '', 'italic 22px Georgia, serif', 26, tx, y + 4, tw)
+  const k = big ? 1.6 : 1
+  const px = (n: number) => Math.round(n * k)
+  let y = wrap(f.name || c.name, `bold ${px(30)}px Georgia, serif`, px(34), tx, 2, tw)
+  if (f.mana_cost) y = wrap(f.mana_cost.replace(/[{}]/g, (m: string) => (m === '{' ? '' : ' ')).trim(), `bold ${px(24)}px sans-serif`, px(28), tx, y + 2, tw)
+  y = wrap(f.type_line || c.type_line || '', `italic ${px(22)}px Georgia, serif`, px(26), tx, y + 4, tw)
   const pt = f.power != null ? `${f.power}/${f.toughness}` : f.loyalty != null ? `Loyalty ${f.loyalty}` : ''
-  if (pt) y = wrap(pt, 'bold 28px sans-serif', 32, tx, y + 4, tw)
+  if (pt) y = wrap(pt, `bold ${px(big ? 40 : 28)}px sans-serif`, px(big ? 44 : 32), tx, y + 4, tw)
   y = Math.max(y, art ? art.H : 0) + 6
-  g.fillRect(0, y, W, 2); y += 6
+  if (text) { g.fillRect(0, y, W, 2); y += 6 }
   // Rules text: drop reminder text in parentheses if wanted, and use the largest type that
   // still fits one print job (~225 rows incl. the part above), so short texts and tokens get big type.
-  let text = oracle(c)
-  if (settings.noReminder) {
-    const stripped = text.replace(/ ?\([^()]*\)/g, '').replace(/\n{2,}/g, '\n').trim()
-    if (stripped) text = stripped // keep it if the parentheses are the card's only text (basic lands, Dryad Arbor)
-  }
   let size = 23
-  for (const px of [36, 33, 30, 28, 26, 24]) if (wrap(text, `${px}px Georgia, serif`, Math.round(px * 1.15), 4, y, W - 8, false) <= 225) { size = px; break }
+  for (const px of [36, 33, 30, 28, 26, 24]) if (wrap(text, `${px}px Georgia, serif`, Math.round(px * 1.15), 4, y, W - 8, false) <= 229) { size = px; break }
   y = wrap(text, `${size}px Georgia, serif`, Math.round(size * 1.15), 4, y, W - 8) + 2
   const H = y, d = g.getImageData(0, 0, W, H).data, bits = new Uint8Array(W * H)
   for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 140 ? 1 : 0
