@@ -129,7 +129,7 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
   const H = y, d = g.getImageData(0, 0, W, H).data, bits = new Uint8Array(W * H)
   for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 140 ? 1 : 0
   if (art) for (let r = 0; r < art.H && r < H; r++) bits.set(art.bits.subarray(r * AW, (r + 1) * AW), r * W)
-  return { bits, W, H, feedMm: 2 }
+  return { bits, W, H, feedMm: 4.5 }
 }
 
 function bitmapFor(c: Sf): Promise<Bitmap> {
