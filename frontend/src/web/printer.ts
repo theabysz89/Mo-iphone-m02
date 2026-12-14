@@ -235,9 +235,21 @@ async function printNow(img: Bitmap) {
     // Even parts, so the last one is never a tiny strip of blank feed rows (those ran slowly and repeated).
     // A single job right after connecting may be a bit larger (~22 KB arrived intact), which keeps compact cards to one part.
     const per = HT <= SINGLE_ROWS ? HT : Math.ceil(HT / Math.ceil(HT / PART_ROWS))
-    for (let y = 0; y < HT; y += per) {
+    // Cut where the picture is emptiest (white gap between text lines), so seams don't run through letters.
+    const inkOf = (r: number) => { let n = 0; for (let i = r * ROW_BYTES, e = i + ROW_BYTES; i < e; i++) if (bytes[i]) n++; return n }
+    const nParts = Math.ceil(HT / per), cuts: number[] = []
+    for (let i = 1; i < nParts; i++) {
+      const target = Math.round((HT * i) / nParts)
+      let best = target, bestInk = inkOf(target)
+      for (let d = 1; d <= 25 && bestInk > 0; d++) for (const r of [target - d, target + d]) {
+        const k = inkOf(r); if (k < bestInk) { best = r; bestInk = k }
+      }
+      cuts.push(best)
+    }
+    cuts.push(HT)
+    for (let y = 0, ci = 0; y < HT; y = cuts[ci++]) {
       if (y > 0) { await sleep(1200); await connectForPart(); await sleep(300) }
-      const rows = Math.min(per, HT - y), last = y + rows >= HT
+      const rows = cuts[ci] - y, last = cuts[ci] >= HT
       const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
       const job = new Uint8Array(5 + 8 + data.length + (last ? 3 : 0))
       job.set([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
