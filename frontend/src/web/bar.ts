@@ -27,13 +27,11 @@ const css = `
 `
 
 const SLIDERS: [keyof Settings, string, number, number, number][] = [
-  ['density', 'Darkness', 1, 8, 1],
   ['bright', 'Brighten art', 0, 60, 5],
   ['feed', 'Paper after print (mm)', 0, 40, 2],
   ['offset', 'Left margin (dots)', 0, 48, 2],
   ['interval', 'Send delay (ms)', 0, 60, 5],
   ['chunk', 'Packet size (bytes)', 60, 240, 20],
-  ['speed', 'Print speed', 1, 7, 1],
 ]
 
 let errorText = ''
@@ -66,8 +64,7 @@ function build() {
         <div class="mwp-set">
           ${SLIDERS.map(([k, label, min, max, step]) => `<label for="mwp-${k}">${label}</label><input type="range" id="mwp-${k}" data-k="${k}" min="${min}" max="${max}" step="${step}"><output data-o="${k}"></output>`).join('')}
         </div>
-        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="reliable"> Wait for printer after every packet (experimental)</label>
-        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="split"> Send in blocks of 255 rows (experimental)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (much faster)</label>
         <div class="mwp-row" style="margin-top:.5rem">
           <button type="button" class="action-btn mwp-test">Test print</button>
           <button type="button" class="action-btn mwp-reset">Reset</button>

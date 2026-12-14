@@ -9,7 +9,6 @@
 export const PRINT_W = 576
 const ROW_BYTES = 78
 const MM = 300 / 25.4
-const HEAT = [40, 60, 80, 100, 120, 140, 160, 200]
 // Full 128-bit UUID strings: some iOS Web Bluetooth browsers (Bluefy) don't accept short numbers.
 const uuid = (n: number) => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`
 const BLE = { services: [0xff00, 0xffe0, 0xae30].map(uuid), write: uuid(0xff02), notify: uuid(0xff03) }
@@ -33,10 +32,11 @@ export interface Settings {
   split: boolean // send in 255-row blocks (the printer counts block bytes in 16 bits)
   reliable: boolean // wait for an acknowledgement after every chunk
   chunk: number // bytes per BLE packet
-  speed: number // 1..7: heating dots per strobe (ESC 7 n1); lower = slower print, less current
+  speed: number // unused since v7
+  half: boolean // print cards at half width: one small job, about 4x faster
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 14, offset: 0, interval: 0, split: false, reliable: false, chunk: 180, speed: 3 }
-const KEY = 'mo.web.printer.v6' // v6: faster sending + slower printer (printer outran the data on iPhone)
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false }
+const KEY = 'mo.web.printer.v7' // v7: small jobs + reconnect per part, official-app framing
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
 export function resetSettings() { Object.assign(settings, DEFAULTS); saveSettings() }
@@ -194,7 +194,7 @@ async function send(bytes: Uint8Array | number[]) {
 
 export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uint8Array {
   const out = new Uint8Array(ROW_BYTES * totalRows)
-  const x0 = Math.max(0, Math.min(offset | 0, ROW_BYTES * 8 - img.W))
+  const x0 = Math.max(0, Math.min((offset | 0) + (img.W < PRINT_W ? (PRINT_W - img.W) >> 1 : 0), ROW_BYTES * 8 - img.W))
   for (let y = 0; y < img.H; y++) {
     const row = y * ROW_BYTES, src = y * img.W
     for (let x = 0; x < img.W; x++) if (img.bits[src + x]) { const X = x + x0; out[row + (X >> 3)] |= 0x80 >> (X & 7) }
@@ -202,20 +202,22 @@ export function buildRaster(img: Bitmap, totalRows: number, offset: number): Uin
   return out
 }
 
-// Raster bytes the printer still expects from an interrupted job. If a print
-// breaks off, the printer keeps waiting for the rest of that block and would
-// swallow the next job as picture data (shifted, repeating bands), so the
-// next job first pads it out with blank bytes.
-let pending = 0
+/*
+ * How a print is sent (found by testing on an iPhone with Bluefy, Dec 2026):
+ * - The M02 Pro takes the job framing the official app uses (vivier/phomemo-tools):
+ *   ESC @, ESC a 1, GS v 0 with 78 bytes per row, ESC d n. No 10 FF FE 01 prefix, no ESC 7.
+ * - Over Bluefy the printer executes a finished job again and again (reports 1A 0F 0C each
+ *   time) until the connection drops. So every part is its own small job (<= ~16 KB, which
+ *   always arrives intact), and on "page done" we disconnect at once, reconnect and send
+ *   the next part.
+ */
+const PART_ROWS = 270 // ~21 KB; up to ~300 rows (24 KB) arrived intact in tests
 
-/** Send one chunk; on a dropped connection, reconnect and carry on. */
-async function sendSafe(chunk: Uint8Array | number[]) {
-  try { return await send(chunk) } catch (e) {
-    if ((e as Error).message === 'STALLED') throw new Error('The printer stopped answering, so I switched to fast sending. Turn the printer off and on, then print again.')
-    if (isConnected() && (e as Error).message !== 'LOST') throw e
-    if (await reconnect()) return send(chunk)
-    throw new Error('The printer connection dropped. Tap “Connect printer” and print again.')
+async function connectForPart() {
+  for (let i = 0; i < 4 && !isConnected(); i++) {
+    try { await setup(device, false); emit() } catch { await sleep(800) }
   }
+  if (!isConnected()) throw new Error('The printer connection dropped. Tap “Connect printer” and print again.')
 }
 
 async function printNow(img: Bitmap) {
@@ -223,45 +225,36 @@ async function printNow(img: Bitmap) {
   const S = settings
   const HT = img.H + Math.round(S.feed * MM)
   const bytes = buildRaster(img, HT, S.offset)
-  const hdr = (rows: number) => new Uint8Array([0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
-  const CHUNK = Math.max(20, Math.min(512, S.chunk | 0 || 128))
+  const CHUNK = Math.max(20, Math.min(180, S.chunk | 0 || 128))
+  const gap = S.interval | 0
   state.busy = true; state.progress = 0; emit()
+  const t0 = Date.now()
   try {
-    if (pending > 0) { // finish the broken-off block with white rows
-      const pad = new Uint8Array(pending)
-      for (let i = 0; i < pad.length; i += CHUNK) { await sendSafe(pad.subarray(i, i + CHUNK)); pending = Math.max(0, pending - CHUNK) }
-      pending = 0
-      await sleep(300)
-    }
-    await sendSafe([0x10, 0xff, 0xfe, 0x01]); await sleep(50) // wake
-    await sendSafe([0x1b, 0x40]); await sleep(100) // ESC @
-    await sendSafe([0x1b, 0x37, Math.min(7, Math.max(1, S.speed | 0 || 7)), HEAT[Math.min(8, Math.max(1, S.density)) - 1], 2]); await sleep(30) // heat
-    const t0 = Date.now()
-    const block = S.split ? 255 : HT
-    for (let y = 0; y < HT; y += block) {
-      const rows = Math.min(block, HT - y)
+    for (let y = 0; y < HT; y += PART_ROWS) {
+      if (y > 0) { await sleep(500); await connectForPart(); await sleep(150) }
+      const rows = Math.min(PART_ROWS, HT - y), last = y + rows >= HT
       const data = bytes.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES)
-      await sendSafe(hdr(rows))
-      pending = data.length
-      for (let i = 0; i < data.length; i += CHUNK) {
-        const part = data.subarray(i, Math.min(i + CHUNK, data.length))
-        await sendSafe(part)
-        pending -= part.length
-        const gap = S.interval
+      const job = new Uint8Array(5 + 8 + data.length + (last ? 3 : 0))
+      job.set([0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, ROW_BYTES & 255, ROW_BYTES >> 8, rows & 255, rows >> 8])
+      job.set(data, 13)
+      if (last) job.set([0x1b, 0x64, 0x02], 13 + data.length)
+      const done = waitForPrintComplete(20000)
+      for (let i = 0; i < job.length; i += CHUNK) {
+        await send(job.subarray(i, Math.min(i + CHUNK, job.length)))
         if (gap) await sleep(gap)
-        state.progress = (y * ROW_BYTES + i) / bytes.length
-        state.rate = Math.round((y * ROW_BYTES + i) / Math.max(1, Date.now() - t0)) // KB/s (bytes per ms)
+        state.progress = (y * ROW_BYTES + Math.min(i, data.length)) / bytes.length
+        state.rate = Math.round((y * ROW_BYTES + i) / Math.max(1, Date.now() - t0))
         emit()
       }
+      const r = await done
+      // Stop the printer from running this part again.
+      try { device.gatt.disconnect() } catch { /* ignore */ }
+      ch = null
+      if (r === 'cancelled') throw new Error('The printer rejected the print. Turn it off and on, then try again.')
     }
-    pending = 0
     state.progress = 1; emit()
-    // Like Phomymo: short pause, tiny ESC J feed, then wait for "page finished"
-    await sleep(300)
-    await sendSafe([0x1b, 0x4a, 8])
-    const r = await waitForPrintComplete(30000)
-    if (r === 'cancelled') throw new Error('The printer rejected the print. Turn it off and on, then try again.')
-    await sleep(300)
+    await sleep(500)
+    await connectForPart().catch(() => undefined) // stay connected for the next card
   } finally { state.busy = false; state.progress = 0; emit() }
 }
 
@@ -289,7 +282,7 @@ function greyOf(src: CanvasImageSource & { width: number; height: number }, W: n
 }
 
 export function ditherImage(src: CanvasImageSource & { width: number; height: number }): Bitmap {
-  const { grey, W, H, mean } = greyOf(src, PRINT_W)
+  const { grey, W, H, mean } = greyOf(src, settings.half ? PRINT_W / 2 : PRINT_W)
   let f = mean < 100 && mean >= 1 ? 140 / mean : 1 // auto-brighten dark art
   f += settings.bright / 100
   if (f > 1) for (let i = 0; i < grey.length; i++) grey[i] = Math.min(255, grey[i] * f)
