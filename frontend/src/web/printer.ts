@@ -35,8 +35,9 @@ export interface Settings {
   speed: number // unused since v7
   half: boolean // print cards at half width: one small job, about 4x faster
   compact: boolean // small art + large text at full width, one or two short jobs
+  noReminder: boolean // compact: leave out reminder text in parentheses
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false }
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false, noReminder: true }
 const KEY = 'mo.web.printer.v7' // v7: small jobs + reconnect per part, official-app framing
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
@@ -173,6 +174,25 @@ export async function connect(showAll = false): Promise<boolean> {
     try { await setup(dev) } catch (e) { throw new Error(e instanceof Error && /service|channel/.test(e.message) ? e.message : bluetoothErrorText(e)) }
     return true
   } finally { state.connecting = false; emit() }
+}
+
+/**
+ * Reconnect to the printer chosen earlier without the device list, where the browser allows it
+ * (navigator.bluetooth.getDevices). Returns false if not supported or the printer is not in reach.
+ */
+export async function autoConnect(): Promise<boolean> {
+  const bt = (navigator as any).bluetooth
+  if (!bt || !bt.getDevices || isConnected() || state.connecting) return false
+  state.connecting = true; emit()
+  try {
+    const list: any[] = await bt.getDevices()
+    const dev = list.find((d) => /M02|Phomemo/i.test(d.name || '')) || list[0]
+    if (!dev) return false
+    if (dev !== device) dev.addEventListener('gattserverdisconnected', () => { ch = null; emit(); if (!state.busy) reconnect() })
+    device = dev; manualDisconnect = false
+    await withTimeout(setup(dev), 8000)
+    return true
+  } catch { return false } finally { state.connecting = false; emit() }
 }
 
 export function disconnect() { manualDisconnect = true; try { device?.gatt?.disconnect() } catch { /* ignore */ } ch = null; emit() }

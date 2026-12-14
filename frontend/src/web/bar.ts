@@ -3,7 +3,7 @@
  * settings and a test print. Plain DOM so Mo's Vue components stay untouched.
  */
 import {
-  bluetoothAvailable, bluetoothErrorText, connect, disconnect, isConnected, onPrinterChange, printBitmap, printerName,
+  autoConnect, bluetoothAvailable, bluetoothErrorText, connect, disconnect, isConnected, onPrinterChange, printBitmap, printerName,
   resetSettings, saveSettings, settings, state, testPattern, type Settings,
 } from './printer'
 
@@ -66,6 +66,7 @@ function build() {
         </div>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (faster)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="compact"> Compact: small art + large text (fastest)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="noReminder"> Compact: leave out reminder text</label>
         <div class="mwp-row" style="margin-top:.5rem">
           <button type="button" class="action-btn mwp-test">Test print</button>
           <button type="button" class="action-btn mwp-reset">Reset</button>
@@ -92,6 +93,7 @@ function build() {
   }))
   onPrinterChange(render)
   render()
+  autoConnect().catch(() => undefined) // same printer as last time, if the browser allows it
 }
 
 function render() {

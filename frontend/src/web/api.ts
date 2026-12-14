@@ -105,15 +105,15 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
   const cv = document.createElement('canvas'); cv.width = W; cv.height = 1600
   const g = cv.getContext('2d')!
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, cv.height); g.fillStyle = '#000'; g.textBaseline = 'top'
-  const wrap = (txt: string, font: string, lh: number, x: number, y: number, maxW: number) => {
+  const wrap = (txt: string, font: string, lh: number, x: number, y: number, maxW: number, draw = true) => {
     g.font = font
     for (const para of txt.split('\n')) {
       let line = ''
       for (const word of para.split(' ')) {
         const t = line ? line + ' ' + word : word
-        if (g.measureText(t).width > maxW && line) { g.fillText(line, x, y); y += lh; line = word } else line = t
+        if (g.measureText(t).width > maxW && line) { if (draw) g.fillText(line, x, y); y += lh; line = word } else line = t
       }
-      if (line) { g.fillText(line, x, y); y += lh }
+      if (line) { if (draw) g.fillText(line, x, y); y += lh }
     }
     return y
   }
@@ -125,7 +125,13 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
   if (pt) y = wrap(pt, 'bold 28px sans-serif', 32, tx, y + 4, tw)
   y = Math.max(y, art ? art.H : 0) + 6
   g.fillRect(0, y, W, 2); y += 6
-  y = wrap(oracle(c), '23px Georgia, serif', 26, 4, y, W - 8) + 2
+  // Rules text: drop reminder text in parentheses if wanted, and use the largest type that
+  // still fits one print job (~225 rows incl. the part above), so short texts and tokens get big type.
+  let text = oracle(c)
+  if (settings.noReminder) text = text.replace(/ ?\([^()]*\)/g, '').replace(/\n{2,}/g, '\n').trim()
+  let size = 23
+  for (const px of [36, 33, 30, 28, 26, 24]) if (wrap(text, `${px}px Georgia, serif`, Math.round(px * 1.15), 4, y, W - 8, false) <= 225) { size = px; break }
+  y = wrap(text, `${size}px Georgia, serif`, Math.round(size * 1.15), 4, y, W - 8) + 2
   const H = y, d = g.getImageData(0, 0, W, H).data, bits = new Uint8Array(W * H)
   for (let i = 0; i < W * H; i++) bits[i] = d[i * 4] < 140 ? 1 : 0
   if (art) for (let r = 0; r < art.H && r < H; r++) bits.set(art.bits.subarray(r * AW, (r + 1) * AW), r * W)
@@ -133,7 +139,7 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
 }
 
 function bitmapFor(c: Sf): Promise<Bitmap> {
-  const key = `${c.id}|${settings.compact ? 'c' : settings.half ? 'h' : 'f'}`
+  const key = `${c.id}|${settings.compact ? (settings.noReminder ? 'c' : 'cr') : settings.half ? 'h' : 'f'}`
   let p = bitmaps.get(key)
   if (!p) {
     p = (async () => {
