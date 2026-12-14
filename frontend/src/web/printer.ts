@@ -151,8 +151,10 @@ export async function connect(showAll = false): Promise<boolean> {
   try {
     let dev: any
     try {
-      // Bluefy on iPhone shows an empty list with name/service filters, so list everything there.
-      if (showAll || isIOS) dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
+      // Bluefy: a combined name+service filter left the list empty, so on iPhone try the name alone;
+      // if it stays empty, "Show all Bluetooth devices" lists everything.
+      if (showAll) dev = await bt.requestDevice({ acceptAllDevices: true, optionalServices: BLE.services })
+      else if (isIOS) dev = await bt.requestDevice({ filters: [{ namePrefix: 'M02' }], optionalServices: BLE.services })
       else try {
         dev = await bt.requestDevice({
           filters: [{ namePrefix: 'M02' }, { namePrefix: 'Mr.in' }, { namePrefix: 'T02' }, { services: [BLE.services[0]] }],

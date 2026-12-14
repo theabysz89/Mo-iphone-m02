@@ -56,7 +56,7 @@ function build() {
         <div class="mwp-status"></div>
         <button type="button" class="action-btn primary mwp-connect"></button>
       </div>
-      <button type="button" class="action-btn mwp-all">Printer not listed? Show all Bluetooth devices</button>
+      <button type="button" class="action-btn mwp-all">List empty? Show all Bluetooth devices</button>
       <div class="mwp-bar" hidden><div></div></div>
       <div class="mwp-err" hidden></div>
       <details>
