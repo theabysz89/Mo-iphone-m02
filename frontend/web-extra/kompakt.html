@@ -29,7 +29,8 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="9">9: Ablauf der Original-Android-App, ganze Karte</button>
 <button data-t="10" style="font-weight:bold">10: Eine einzige Frage an den Drucker (ohne Bestätigung), Antworten zählen</button>
 <button data-t="11" style="font-weight:bold">11: Eine einzige Frage an den Drucker (mit Bestätigung), Antworten zählen</button>
-<button data-t="12" style="font-weight:bold">12: Wie 8, aber beim ersten „fertig“ sofort Verbindung trennen</button>
+<button data-t="12">12: Wie 8, aber beim ersten „fertig“ sofort Verbindung trennen</button>
+<button data-t="13" style="font-weight:bold">13: Ganze Karte: Teil drucken, bei „fertig“ trennen, neu verbinden, nächster Teil</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -178,6 +179,29 @@ async function run(t) {
       const ok = await done;
       if (ok && t === '12') { try { dev.gatt.disconnect(); } catch (e) {} log('Fertig gemeldet: Verbindung sofort getrennt'); }
       log(ok ? 'Drucker meldet: fertig' : 'Keine Fertig-Meldung');
+    } else if (t === '13') {
+      const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
+      preview(bits, W, H);
+      const part = Math.ceil(H / 4);
+      for (let y = 0, k = 1; y < H; y += part, k++) {
+        if (k > 1) {
+          await sleep(1200);
+          for (let a = 0; a < 4 && !dev.gatt.connected; a++) { try { await attach(); } catch (e) { log('Neu verbinden: ' + (e && e.message || e)); await sleep(1000); } }
+          if (!dev.gatt.connected) throw new Error('Neu verbinden klappt nicht');
+          await sleep(300);
+        }
+        const n = Math.min(part, H - y), last = y + n >= H;
+        const r = raster(bits.subarray(y * W, (y + n) * W), W, n);
+        const tail = last ? [0x1b, 0x64, 0x02, 0x1b, 0x64, 0x02] : [];
+        const all = new Uint8Array(5 + r.length + tail.length);
+        all.set([0x1b, 0x40, 0x1b, 0x61, 0x01]); all.set(r, 5); all.set(tail, 5 + r.length);
+        const done = waitDone(20000), start = Date.now();
+        for (let i = 0; i < all.length; i += 128) { await w(all.subarray(i, i + 128)); await sleep(20); }
+        const ok = await done;
+        try { dev.gatt.disconnect(); } catch (e) {}
+        log(`Teil ${k}/4: ${(all.length / 1024).toFixed(1)} KB in ${((Date.now() - start) / 1000).toFixed(1)} s, ` + (ok ? 'fertig, getrennt' : 'KEINE Fertig-Meldung, getrennt'));
+      }
+      log('Karte komplett geschickt');
     } else if ('567'.includes(t)) {
       const W = 576, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
       preview(bits, W, H);
