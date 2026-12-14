@@ -128,7 +128,10 @@ async function compactBitmap(c: Sf): Promise<Bitmap> {
   // Rules text: drop reminder text in parentheses if wanted, and use the largest type that
   // still fits one print job (~225 rows incl. the part above), so short texts and tokens get big type.
   let text = oracle(c)
-  if (settings.noReminder) text = text.replace(/ ?\([^()]*\)/g, '').replace(/\n{2,}/g, '\n').trim()
+  if (settings.noReminder) {
+    const stripped = text.replace(/ ?\([^()]*\)/g, '').replace(/\n{2,}/g, '\n').trim()
+    if (stripped) text = stripped // keep it if the parentheses are the card's only text (basic lands, Dryad Arbor)
+  }
   let size = 23
   for (const px of [36, 33, 30, 28, 26, 24]) if (wrap(text, `${px}px Georgia, serif`, Math.round(px * 1.15), 4, y, W - 8, false) <= 225) { size = px; break }
   y = wrap(text, `${size}px Georgia, serif`, Math.round(size * 1.15), 4, y, W - 8) + 2
