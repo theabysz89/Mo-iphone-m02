@@ -26,7 +26,9 @@ canvas { max-width: 100%; border: 1px solid #ccc; image-rendering: pixelated; }
 <button data-t="6" style="font-weight:bold">6: Wie 5, aber Auftragsende wie m02pro-tools (ohne Vorschub-Befehl)</button>
 <button data-t="7">7: Wie 6, aber ohne Neuverbinden</button>
 <button data-t="8" style="font-weight:bold">8: Ablauf der Original-Android-App (phomemo-tools), nur oberer Teil</button>
-<button data-t="9" style="font-weight:bold">9: Ablauf der Original-Android-App, ganze Karte</button>
+<button data-t="9">9: Ablauf der Original-Android-App, ganze Karte</button>
+<button data-t="10" style="font-weight:bold">10: Eine einzige Frage an den Drucker (ohne Bestätigung), Antworten zählen</button>
+<button data-t="11" style="font-weight:bold">11: Eine einzige Frage an den Drucker (mit Bestätigung), Antworten zählen</button>
 <canvas id="prev" width="1" height="1"></canvas>
 <div id="log"></div>
 <script>
@@ -138,6 +140,16 @@ async function run(t) {
   if (!ch) return log('Erst verbinden.');
   try {
     log(`--- Test ${t} ---`);
+    if (t === '10' || t === '11') {
+      // One single write of the firmware query 1F 11 07. A healthy link gives exactly one 01 01 and one 1A 07 reply.
+      const n0 = notif.length, q = new Uint8Array([0x1f, 0x11, 0x07]);
+      if (t === '10') await ch.writeValueWithoutResponse(q); else await (ch.writeValueWithResponse ? ch.writeValueWithResponse(q) : ch.writeValue(q));
+      await sleep(4000);
+      const got = notif.slice(n0);
+      log(`1 Befehl geschickt. Antworten in 4 s: ${got.filter(h => h === '01 01').length}× "01 01", ${got.filter(h => h.startsWith('1a 07')).length}× Firmware-Antwort`);
+      log('Alle: ' + (got.join(' | ') || 'keine'));
+      return;
+    }
     const { c, url } = await card();
     if (t === '1' || t === '2') {
       const W = 288, H = Math.round(W * 680 / 488), bits = dither(await cardImage(url), W, H);
