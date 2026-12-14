@@ -9,7 +9,7 @@ import type {
   CardData, CardSearchResult, DecklistLookupResult, DecklistPrintEntry, Stats,
   TokenDetail, TokenSearchResult, Top8Index,
 } from '../api'
-import { bitmapToBlobUrl, ditherImage, PRINT_W, printBitmap, settings, stack, type Bitmap } from './printer'
+import { ditherImage, PRINT_W, printBitmap, settings, stack, type Bitmap } from './printer'
 import { showPrintError } from './bar'
 
 export type {
@@ -150,9 +150,11 @@ function bitmapFor(c: Sf): Promise<Bitmap> {
   return p
 }
 
-async function previewUrl(c: Sf): Promise<string> {
-  const url = await bitmapToBlobUrl(await bitmapFor(c))
-  blobToId.set(url.split('/').pop()!, c.id)
+/** Full-colour Scryfall image for the on-screen card (the print still uses the dithered/compact bitmap). */
+function colorImage(c: Sf): string {
+  const u = c.image_uris ?? c.card_faces?.[0]?.image_uris
+  const url: string = u ? u.normal || u.large || u.small : ''
+  if (url) blobToId.set(decodeURIComponent(url.split('/').pop() || '').split('?')[0], c.id)
   return url
 }
 
@@ -185,7 +187,7 @@ async function toCardData(c: Sf): Promise<CardData> {
     cmc: c.cmc ?? 0,
     success: true,
     hasLocalImage: true,
-    imageUrl: await previewUrl(c),
+    imageUrl: colorImage(c),
   }
 }
 
@@ -248,7 +250,7 @@ export async function fetchToken(tokenId: string): Promise<TokenDetail> {
   return {
     id: c.id, name: c.name, type: c.type_line || '', power: f.power ?? '', toughness: f.toughness ?? '',
     colors: c.colors ?? f.colors ?? [], keywords: c.keywords ?? [], oracle_text: oracle(c),
-    success: true, hasLocalImage: true, imageUrl: await previewUrl(c),
+    success: true, hasLocalImage: true, imageUrl: colorImage(c),
   }
 }
 
