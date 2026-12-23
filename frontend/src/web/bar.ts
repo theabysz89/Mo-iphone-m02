@@ -65,7 +65,7 @@ function build() {
         <div class="mwp-set">
           ${SLIDERS.map(([k, label, min, max, step]) => `<label for="mwp-${k}">${label}</label><input type="range" id="mwp-${k}" data-k="${k}" min="${min}" max="${max}" step="${step}"><output data-o="${k}"></output>`).join('')}
         </div>
-        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="onePass"> Full cards in one pass: faster, no seams (new)</label>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="onePass"> Full cards in one pass: faster, no seams</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (faster)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="compact"> Compact: small art + large text (fastest)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="noReminder"> Compact: leave out reminder text</label>

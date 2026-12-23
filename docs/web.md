@@ -18,10 +18,11 @@ over Bluetooth. No Raspberry Pi needed.
 feed, margin and send speed. If a print stops partway, raise *Send delay* or
 tick *Send in small blocks*.
 
-**Full cards in one pass** (off by default, new) prints a full card as a single job:
-no seam lines and no reconnect between parts. Mo disconnects and reconnects once
-after each card. *One pass: packets at once* can speed it up; go back to 1 if a print
-comes out garbled. The small line under the settings shows how long the last card took.
+**Full cards in one pass** (on by default) prints a full card as a single job in about
+11 seconds, without seam lines. Mo disconnects and reconnects once after each card.
+Untick it to print in parts as before (about 20 seconds). Leave *One pass: packets at
+once* at 1: that already keeps up with the printer. The small line under the settings
+shows how long the last card took.
 
 ## How it differs from the Pi version
 
