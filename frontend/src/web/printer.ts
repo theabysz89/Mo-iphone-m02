@@ -39,7 +39,7 @@ export interface Settings {
   onePass: boolean // full cards as one job without seams, see printOnePass
   inFlight: number // one pass: packets sent before the printer has confirmed them
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false, noReminder: true, onePass: false, inFlight: 1 }
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false, noReminder: true, onePass: true, inFlight: 1 }
 const KEY = 'mo.web.printer.v7' // v7: small jobs + reconnect per part, official-app framing
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
@@ -330,7 +330,7 @@ async function printNow(img: Bitmap) {
 }
 
 /*
- * One-pass printing (a full card came out clean on the real printer, 23 Dec 2026):
+ * One-pass printing (two full cards in a row came out clean on the real printer, about 11 s per card, 23 Dec 2026):
  * - The printer confirms every packet with "01 01" on the notify channel. Sending the next one only
  *   after that keeps both in step; sending by the clock garbled every job above about 24 KB.
  * - Blocks of at most 255 rows, like the official app. "02 b6 00" on connect = packets up to 182 bytes.
