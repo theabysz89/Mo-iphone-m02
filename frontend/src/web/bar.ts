@@ -32,6 +32,7 @@ const SLIDERS: [keyof Settings, string, number, number, number][] = [
   ['offset', 'Left margin (dots)', 0, 48, 2],
   ['interval', 'Send delay (ms)', 0, 60, 5],
   ['chunk', 'Packet size (bytes)', 60, 240, 20],
+  ['inFlight', 'One pass: packets at once', 1, 4, 1],
 ]
 
 let errorText = ''
@@ -64,6 +65,7 @@ function build() {
         <div class="mwp-set">
           ${SLIDERS.map(([k, label, min, max, step]) => `<label for="mwp-${k}">${label}</label><input type="range" id="mwp-${k}" data-k="${k}" min="${min}" max="${max}" step="${step}"><output data-o="${k}"></output>`).join('')}
         </div>
+        <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="onePass"> Full cards in one pass: faster, no seams (new)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="half"> Half-size cards (faster)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="compact"> Compact: small art + large text (fastest)</label>
         <label style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem"><input type="checkbox" data-k="noReminder"> Compact: leave out reminder text</label>
@@ -114,7 +116,7 @@ function render() {
   const bar = root.querySelector<HTMLElement>('.mwp-bar')!
   bar.hidden = !state.busy
   ;(bar.firstElementChild as HTMLElement).style.width = `${Math.round(state.progress * 100)}%`
-  root.querySelector('.mwp-last')!.textContent = (state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet') + (state.rate ? ` · ${state.rate} KB/s` : '') + (state.batteryRaw ? ` · battery ${state.batteryRaw}` : '')
+  root.querySelector('.mwp-last')!.textContent = (state.lastMessage ? `printer said: ${state.lastMessage}` : 'no printer messages yet') + (state.rate ? ` · ${state.rate} KB/s` : '') + (state.batteryRaw ? ` · battery ${state.batteryRaw}` : '') + (state.report ? ` · last card: ${state.report}` : '')
   const err = root.querySelector<HTMLElement>('.mwp-err')!
   const low = on && state.battery != null && state.battery <= 20
     ? `Printer battery low (${state.battery}%). Charge it: on a low battery prints stop partway and the printer switches off.` : ''
