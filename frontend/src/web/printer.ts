@@ -36,8 +36,10 @@ export interface Settings {
   half: boolean // print cards at half width: one small job, about 4x faster
   compact: boolean // small art + large text at full width, one or two short jobs
   noReminder: boolean // compact: leave out reminder text in parentheses
+  onePass: boolean // full cards as one job without seams, see printOnePass
+  inFlight: number // one pass: packets sent before the printer has confirmed them
 }
-const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false, noReminder: true }
+const DEFAULTS: Settings = { density: 5, bright: 15, feed: 6, offset: 0, interval: 20, split: false, reliable: false, chunk: 128, speed: 3, half: false, compact: false, noReminder: true, onePass: false, inFlight: 1 }
 const KEY = 'mo.web.printer.v7' // v7: small jobs + reconnect per part, official-app framing
 export const settings: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
 export function saveSettings() { localStorage.setItem(KEY, JSON.stringify(settings)) }
@@ -61,11 +63,26 @@ let ch: any = null
 let noResp = true
 let ackOK = false // does this printer/browser answer write-with-response quickly?
 let queue: Promise<void> = Promise.resolve()
-export const state = { battery: null as number | null, batteryRaw: '', busy: false, progress: 0, connecting: false, lastMessage: '', rate: 0 }
+export const state = { battery: null as number | null, batteryRaw: '', busy: false, progress: 0, connecting: false, lastMessage: '', rate: 0, report: '' }
 
 type Done = 'complete' | 'cancelled' | 'timeout'
 let waiters: ((r: Done) => void)[] = []
-function finishWaiters(r: Done) { const w = waiters; waiters = []; w.forEach((f) => f(r)) }
+let page: Done | null = null // what the printer last said about the current page
+function finishWaiters(r: Done) { page = r; const w = waiters; waiters = []; w.forEach((f) => f(r)) }
+
+// Flow control: the printer confirms every packet with "01 nn" (nn = number of packets).
+let unconfirmed = 0 // packets sent but not confirmed yet
+let surplus = 0 // confirmations without a packet: the printer is running through old data
+function confirmPackets(n: number) { for (; n > 0; n--) if (unconfirmed > 0) unconfirmed--; else surplus++ }
+
+let wake: (() => void) | null = null
+/** Resolves true as soon as the printer says something or the link drops, false after ms of silence. */
+function printerEvent(ms: number): Promise<boolean> {
+  return new Promise((res) => {
+    const t = setTimeout(() => { wake = null; res(false) }, ms)
+    wake = () => { clearTimeout(t); wake = null; res(true) }
+  })
+}
 /** Wait until the printer says the page is done. Sending the next job earlier desyncs its raster parser. */
 function waitForPrintComplete(ms: number): Promise<Done> {
   if (!notifying) return sleep(Math.min(ms, 4000)).then(() => 'timeout' as Done)
@@ -105,7 +122,9 @@ async function setup(dev: any, probe = true) {
   try {
     const n = await service.getCharacteristic(BLE.notify)
     await n.startNotifications()
+    const link = ++links
     n.addEventListener('characteristicvaluechanged', (ev: any) => {
+      if (link !== links) return // left over from an earlier connection: would count confirmations twice
       const b = new Uint8Array(ev.target.value.buffer)
       // 1A 04 nn = battery; A1..A4 are Phomemo's "almost empty" codes (see Phomymo)
       const LOW: Record<number, number> = { 0xa4: 0, 0xa3: 3, 0xa2: 5, 0xa1: 10 }
@@ -119,6 +138,8 @@ async function setup(dev: any, probe = true) {
         if (b[i] === 0x1a && b[i + 1] === 0x0f && b[i + 2] === 0x0c) finishWaiters('complete')
         if (b[i] === 0x1a && b[i + 1] === 0x0b && b[i + 2] === 0xb8) finishWaiters('cancelled')
       }
+      if (b.length === 2 && b[0] === 0x01) confirmPackets(b[1])
+      wake?.()
       state.lastMessage = Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join(' ')
       emit()
     })
@@ -129,6 +150,7 @@ async function setup(dev: any, probe = true) {
 }
 
 let notifying = false
+let links = 0 // connections so far; only the newest one's listener counts
 function queryBattery() {
   if (!notifying || !ch) return
   const w = ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse.bind(ch) : ch.writeValue.bind(ch)
@@ -143,6 +165,8 @@ async function reconnect(): Promise<boolean> {
   }
   return false
 }
+
+const onDisconnected = () => { ch = null; wake?.(); emit(); if (!state.busy) reconnect() }
 
 export async function connect(showAll = false): Promise<boolean> {
   const bt = (navigator as any).bluetooth
@@ -170,9 +194,7 @@ export async function connect(showAll = false): Promise<boolean> {
       console.error('Bluetooth requestDevice failed:', e)
       throw new Error(bluetoothErrorText(e))
     }
-    if (dev !== device) {
-      dev.addEventListener('gattserverdisconnected', () => { ch = null; emit(); if (!state.busy) reconnect() })
-    }
+    if (dev !== device) dev.addEventListener('gattserverdisconnected', onDisconnected)
     device = dev; manualDisconnect = false
     try { await setup(dev) } catch (e) { throw new Error(e instanceof Error && /service|channel/.test(e.message) ? e.message : bluetoothErrorText(e)) }
     return true
@@ -191,7 +213,7 @@ export async function autoConnect(): Promise<boolean> {
     const list: any[] = await bt.getDevices()
     const dev = list.find((d) => /M02|Phomemo/i.test(d.name || '')) || list[0]
     if (!dev) return false
-    if (dev !== device) dev.addEventListener('gattserverdisconnected', () => { ch = null; emit(); if (!state.busy) reconnect() })
+    if (dev !== device) dev.addEventListener('gattserverdisconnected', onDisconnected)
     device = dev; manualDisconnect = false
     await withTimeout(setup(dev), 8000)
     return true
@@ -239,17 +261,23 @@ const SINGLE_ROWS = 290
 const LEAD_ROWS = 16
 const PART_ROWS = 200 // ~16 KB: proven on the real printer (270 rows with shorter pauses lost data)
 
+const DROPPED = 'The printer connection dropped. Tap “Connect printer” and print again.'
+const REJECTED = 'The printer rejected the print. Turn it off and on, then try again.'
+
+const drop = () => { try { device.gatt.disconnect() } catch { /* ignore */ } ch = null }
+
 async function connectForPart() {
   for (let i = 0; i < 4 && !isConnected(); i++) {
     try { await setup(device, false); emit() } catch { await sleep(800) }
   }
-  if (!isConnected()) throw new Error('The printer connection dropped. Tap “Connect printer” and print again.')
+  if (!isConnected()) throw new Error(DROPPED)
 }
 
 async function printNow(img: Bitmap) {
   if (!isConnected() && !(await reconnect())) throw new Error('Printer not connected. Tap “Connect printer” at the top first.')
   const S = settings
   const HT = img.H + Math.round((img.feedMm ?? S.feed) * MM)
+  if (S.onePass && notifying && HT > SINGLE_ROWS) return printOnePass(img)
   const bytes = buildRaster(img, HT, S.offset)
   const CHUNK = Math.max(20, Math.min(180, S.chunk | 0 || 128))
   const gap = S.interval | 0
@@ -291,14 +319,82 @@ async function printNow(img: Bitmap) {
         emit()
       }
       const r = await done
-      // Stop the printer from running this part again.
-      try { device.gatt.disconnect() } catch { /* ignore */ }
-      ch = null
-      if (r === 'cancelled') throw new Error('The printer rejected the print. Turn it off and on, then try again.')
+      drop() // stops the printer from running this part again
+      if (r === 'cancelled') throw new Error(REJECTED)
     }
+    state.report = `${nParts} part${nParts > 1 ? 's' : ''}, ${((Date.now() - t0) / 1000).toFixed(1)} s`
     state.progress = 1; emit()
     await sleep(500)
     await connectForPart().catch(() => undefined) // stay connected for the next card
+  } finally { state.busy = false; state.progress = 0; emit() }
+}
+
+/*
+ * One-pass printing (a full card came out clean on the real printer, 23 Dec 2026):
+ * - The printer confirms every packet with "01 01" on the notify channel. Sending the next one only
+ *   after that keeps both in step; sending by the clock garbled every job above about 24 KB.
+ * - Blocks of at most 255 rows, like the official app. "02 b6 00" on connect = packets up to 182 bytes.
+ * - After "page done" the printer still runs on into old data, so we disconnect at once here too.
+ */
+const BLOCK_ROWS = 255
+const PACKET = 180
+const FEED_MM = 7 // about what one ESC d 2 feeds, estimated from prints
+
+// The old data the printer runs into is picture data, which it then reads as commands. These byte
+// values (LF, CR, DLE, ESC, FS, GS, US) start commands, so move one dot by a column or two instead.
+const HARMLESS: Record<number, number> = { 0x0a: 0x22, 0x0d: 0x25, 0x10: 0x20, 0x1b: 0x33, 0x1c: 0x34, 0x1d: 0x35, 0x1f: 0x37 }
+
+function onePassJob(img: Bitmap): Uint8Array {
+  const raster = buildRaster(img, img.H, settings.offset).map((b) => HARMLESS[b] ?? b)
+  const feeds = 1 + Math.ceil((img.feedMm ?? settings.feed) / FEED_MM)
+  const job = new Uint8Array(5 + 8 * Math.ceil(img.H / BLOCK_ROWS) + raster.length + 3 * feeds)
+  job.set([0x1b, 0x40, 0x1b, 0x61, 0x01])
+  let o = 5
+  for (let y = 0; y < img.H; y += BLOCK_ROWS) {
+    const rows = Math.min(BLOCK_ROWS, img.H - y)
+    job.set([0x1d, 0x76, 0x30, 0x00, ROW_BYTES, 0, rows, 0], o)
+    job.set(raster.subarray(y * ROW_BYTES, (y + rows) * ROW_BYTES), o + 8)
+    o += 8 + rows * ROW_BYTES
+  }
+  for (; o < job.length; o += 3) job.set([0x1b, 0x64, 0x02], o)
+  return job
+}
+
+async function printOnePass(img: Bitmap) {
+  const job = onePassJob(img), total = Math.ceil(job.length / PACKET)
+  state.busy = true; state.progress = 0; state.report = ''; emit()
+  const t0 = Date.now()
+  const seconds = () => ((Date.now() - t0) / 1000).toFixed(1)
+  let sent = 0, silent = 0
+  unconfirmed = 0; page = null
+  try {
+    for (let i = 0; i < job.length; i += PACKET) {
+      while (unconfirmed >= settings.inFlight && ch) {
+        if (await printerEvent(1500)) silent = 0
+        else if (++silent <= 2) unconfirmed-- // a lost confirmation must not stop the print
+        else if (silent > 12) throw new Error('The printer stopped answering. Turn it off and on, then print again.')
+      }
+      if (!ch) throw new Error(DROPPED)
+      if (page === 'cancelled') throw new Error(REJECTED)
+      unconfirmed++; sent++; surplus = 0; page = null
+      await send(job.subarray(i, i + PACKET)).catch((e) => { throw isConnected() ? e : new Error(DROPPED) })
+      state.progress = i / job.length
+      state.rate = Math.round(i / Math.max(1, Date.now() - t0))
+      emit()
+    }
+    const end = Date.now() + 8000
+    while (ch && !page && surplus < 3 && Date.now() < end) await printerEvent(500)
+    const result = page
+    drop() // stops the printer from running on
+    state.report = `${sent}/${total} packets, ${seconds()} s, ${result ?? (surplus ? 'ran on' : 'no reply')}`
+    if (result === 'cancelled') throw new Error(REJECTED)
+    state.progress = 1; emit()
+    await sleep(result === 'complete' ? 1200 : 3000) // without "page done" it may still be printing the end
+    await withTimeout(connectForPart(), 15000).then(() => sleep(300), () => undefined) // ready for the next card
+  } catch (e) {
+    drop()
+    state.report ||= `stopped at ${sent}/${total} packets, ${seconds()} s`
+    throw e
   } finally { state.busy = false; state.progress = 0; emit() }
 }
 

@@ -18,6 +18,11 @@ over Bluetooth. No Raspberry Pi needed.
 feed, margin and send speed. If a print stops partway, raise *Send delay* or
 tick *Send in small blocks*.
 
+**Full cards in one pass** (off by default, new) prints a full card as a single job:
+no seam lines and no reconnect between parts. Mo disconnects and reconnects once
+after each card. *One pass: packets at once* can speed it up; go back to 1 if a print
+comes out garbled. The small line under the settings shows how long the last card took.
+
 ## How it differs from the Pi version
 
 | | Pi version | Browser version |
@@ -45,6 +50,11 @@ M02 Pro protocol: BLE service `0xFF00`, write characteristic `0xFF02`.
 `10 FF FE 01`, `ESC @`, `ESC 7 7 <heat> 2`, then `GS v 0` with 78 bytes (624 dots)
 per row, 576 of which print. Sources: [m02pro-tools](https://github.com/onomuta/m02pro-tools),
 [phomemo-tools](https://github.com/vivier/phomemo-tools).
+
+The printer reports on notify characteristic `0xFF03`: `02 b6 00` on connect = packets of
+at most 182 bytes, `01 nn` = nn packets confirmed, `1a 0f 0c` = page done. One-pass
+printing sends the next packet only after a confirmation, in `GS v 0` blocks of at most
+255 rows. `frontend/web-extra/takt.html` is the test page for it.
 
 To pull in new Mo features: *Sync fork* on GitHub. Conflicts should only be
 possible in `frontend/vite.config.ts`, `frontend/package.json` or `frontend/src/api.ts`.
